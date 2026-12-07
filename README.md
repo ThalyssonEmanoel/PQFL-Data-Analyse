@@ -1,5 +1,7 @@
 # PQFL Dashboard
 
+> 📚 **A documentação atualizada está em [`docs/`](docs/README.md)**: como subir o banco no Docker, resumo do back-end e do front-end, cálculos de cada tela e cada funcionalidade. O conteúdo abaixo descreve uma versão anterior do projeto.
+
 Arquitetura inicial de um dashboard web para o Plano de Qualificação de Fornecedores de Leite.
 
 ## Stack

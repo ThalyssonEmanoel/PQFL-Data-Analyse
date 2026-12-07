@@ -24,10 +24,25 @@
 > Observação: como o cálculo armazenado precisa ser refeito para refletir as 14 categorias e o novo `fields[]`, rode `POST /suppliers-calculated/calculate` (admin) para que produtores já existentes exibam o detalhamento completo.
 
 
-- [] Colocar numeração das categorias nos produtores individualmente;
-- [] Tirar a tag imprescindível;
-- [] Colocar opção de baixar os gráficos em pdf;
-- [] Manter o histórico de log de atualização; 
-- [] Tirar a coluna "peso";
-- [] Criar endpoint com opção de exportar PDF do formulário;
-- [] Colocar o mapa na tela principal com a localização de cada produtor representados com pontinhos.
+- [x] Colocar numeração das categorias nos produtores individualmente;
+- [x] Tirar a tag imprescindível;
+- [x] Colocar opção de baixar os gráficos em pdf;
+- [x] Manter o histórico de log de atualização;
+- [x] Tirar a coluna "peso";
+- [x] Criar endpoint com opção de exportar PDF do formulário;
+- [x] Colocar o mapa na tela principal com a localização de cada produtor representados com pontinhos.
+
+---
+
+## Status: concluído (segunda leva)
+
+- [x] **Numeração das categorias** (`ProducerDetailView.vue` + `constants/bpa.js`): coluna "Nº" com algarismos romanos (I–XIV) na tabela "Detalhamento da pontuação", numeração também no "Diagnóstico de fatores" e no título do modal de campos. Helper `toRoman` e mapa `CATEGORY_NUMBER` em `bpa.js`.
+- [x] **Tag "Imprescindível" removida** do modal de campos por categoria (`ProducerDetailView.vue`); dado `imprescindivel` mantido no back-end, apenas o selo deixou de ser exibido.
+- [x] **Baixar gráficos em PDF** (`utils/exportPdf.js`, jsPDF + html2canvas): botão "Baixar PDF" nos gráficos do Dashboard ("Distribuição por grupo" e "Conformidade média por categoria") e no gráfico "Conformidade por categoria" do produtor.
+- [x] **Últimas atualizações** no Dashboard: faixa com data/hora da última coleta de dados (Coletum, via `GET /suppliers?page=1&page_size=1`) e do último recálculo de pontuações.
+- [x] **Coluna "Peso" removida** da tabela "Detalhamento da pontuação" (a pontuação máxima da categoria continua visível na coluna "Pontos" como `X / peso`).
+- [x] **Endpoint de PDF do formulário** — `GET /suppliers/:id/pdf` (admin/member), gera PDF com pdfkit (respostas do formulário + resumo da pontuação). Botão "Exportar formulário (PDF)" na tela do produtor. Documentado no Swagger.
+- [x] **Mapa na tela principal** — Leaflet + OpenStreetMap. Novo endpoint `GET /suppliers-calculated/locations` extrai o GeoJSON Point (`localizacao…`) do `answer` e enriquece com grupo/pontuação. Componente `ProducersMap.vue` plota cada produtor como um ponto colorido por grupo (G1/G2/G3). Documentado no Swagger.
+- [x] `npm run build` (Vite) sem erros; back-end verificado com `node --check`.
+
+> Observação: o mapa depende de os formulários terem GPS (`localizacao…` como GeoJSON Point) no `answer`. Produtores sem coordenada não aparecem no mapa. As localizações vêm direto da collection `suppliers`, portanto **não exigem recálculo**.

@@ -41,7 +41,7 @@ const SuppliersPath = {
       summary: "Listar fornecedores paginados (somente do banco local)",
       description:
         "**Permissão:** admin ou member (apenas leitura do banco, não chama o Coletum). " +
-        "Retorna apenas registros já presentes no MongoDB.",
+        "Retorna apenas registros já presentes no banco (PostgreSQL).",
       parameters: [
         {
           name: "page",
@@ -59,9 +59,9 @@ const SuppliersPath = {
           name: "id",
           in: "query",
           required: false,
-          description: "Filtra pelo _id do documento (ObjectId do MongoDB).",
-          schema: { type: "string", pattern: "^[0-9a-fA-F]{24}$" },
-          example: "69f8cafee1d7191c60896ade",
+          description: "Filtra pelo _id do registro (uuid).",
+          schema: { type: "string", format: "uuid" },
+          example: "69f8cafe-e1d7-191c-6089-6ade00000000",
         },
         {
           name: "nome",
@@ -89,6 +89,39 @@ const SuppliersPath = {
         },
         400: { description: "Parâmetros inválidos." },
         401: { description: "Não autenticado." },
+      },
+    },
+  },
+  "/suppliers/{id}/pdf": {
+    get: {
+      tags: [tag],
+      summary: "Exportar o formulário de um produtor em PDF",
+      description:
+        "**Permissão:** admin ou member (apenas leitura do banco). " +
+        "Gera um PDF com as respostas do formulário (collection `suppliers`) e, quando disponível, o resumo da pontuação por categoria (collection `suppliers-calculated`). Retorna `application/pdf` como anexo.",
+      security: [{ bearerAuth: [] }],
+      parameters: [
+        {
+          name: "id",
+          in: "path",
+          required: true,
+          description: "_id do fornecedor (uuid).",
+          schema: { type: "string", format: "uuid" },
+          example: "69f8cafe-e1d7-191c-6089-6ade00000000",
+        },
+      ],
+      responses: {
+        200: {
+          description: "Arquivo PDF do formulário.",
+          content: {
+            "application/pdf": {
+              schema: { type: "string", format: "binary" },
+            },
+          },
+        },
+        401: { description: "Não autenticado." },
+        404: { description: "Formulário não encontrado." },
+        500: { description: "Erro interno." },
       },
     },
   },

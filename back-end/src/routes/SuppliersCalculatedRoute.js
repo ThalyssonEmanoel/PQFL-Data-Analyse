@@ -12,6 +12,9 @@ router.post("/suppliers-calculated/calculate", authenticate, authorize("admin"),
 // Declarado antes da rota generica para nao ser capturado por ela.
 router.get("/suppliers-calculated/periods", authenticate, SuppliersCalculatedController.producerPeriods);
 
+// Localizacoes dos produtores para o mapa (somente leitura) — admin ou member.
+router.get("/suppliers-calculated/locations", authenticate, SuppliersCalculatedController.locations);
+
 // Lista fornecedores calculados com paginacao e filtros (somente leitura) — admin ou member.
 router.get("/suppliers-calculated", authenticate, SuppliersCalculatedController.list);
 

@@ -10,7 +10,18 @@ export const notFound = (req, res) => {
   res.status(HttpStatusCodes.NOT_FOUND.code).json({ message: "Rota nao encontrada", requestId: req.id });
 };
 
-// Handler de erros central. Normaliza Zod, AppError, JWT, Mongoose e upstream (axios)
+// Codigos SQLSTATE do PostgreSQL tratados como erro do cliente.
+// https://www.postgresql.org/docs/current/errcodes-appendix.html
+const PG_UNIQUE_VIOLATION = "23505";
+const PG_CLIENT_DATA_ERRORS = new Set([
+  "22P02", // invalid_text_representation (ex.: uuid malformado)
+  "22007", // invalid_datetime_format
+  "23502", // not_null_violation
+  "23503", // foreign_key_violation
+  "23514", // check_violation
+]);
+
+// Handler de erros central. Normaliza Zod, AppError, JWT, PostgreSQL e upstream (axios)
 // num payload consistente. Nunca vaza stack/segredos em producao.
 // eslint-disable-next-line no-unused-vars
 const errorHandler = (err, req, res, _next) => {
@@ -33,14 +44,15 @@ const errorHandler = (err, req, res, _next) => {
     status = HttpStatusCodes.UNAUTHORIZED.code;
     body.message = "Token invalido ou expirado";
     body.code = "TOKEN_INVALID";
-  } else if (err?.code === 11000) {
+  } else if (err?.code === PG_UNIQUE_VIOLATION) {
     status = HttpStatusCodes.CONFLICT.code;
     body.message = "Registro duplicado";
-    body.details = err.keyValue;
-  } else if (err?.name === "ValidationError") {
+    // Nome da constraint (ex.: users_email_key) — nao expoe o valor conflitante.
+    if (err.constraint) body.details = { constraint: err.constraint };
+  } else if (PG_CLIENT_DATA_ERRORS.has(err?.code)) {
     status = HttpStatusCodes.BAD_REQUEST.code;
     body.message = "Dados invalidos";
-    body.details = Object.values(err.errors || {}).map((e) => e.message);
+    if (err.constraint) body.details = { constraint: err.constraint };
   } else if (err?.response) {
     // Erro de servico externo (axios) — ex.: Coletum.
     status = err.response.status || 502;

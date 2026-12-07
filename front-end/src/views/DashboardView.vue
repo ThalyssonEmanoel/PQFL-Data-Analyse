@@ -4,7 +4,8 @@ import suppliersService from "@/services/suppliersService.js";
 import { extractApiError } from "@/services/http.js";
 import { buildDashboardStats, extractPaeList } from "@/utils/aggregations.js";
 import { groupMeta, buildGroupActionCatalog } from "@/constants/bpa.js";
-import { formatNumber, formatScore } from "@/utils/format.js";
+import { formatNumber, formatScore, formatDateTime } from "@/utils/format.js";
+import { exportElementToPdf } from "@/utils/exportPdf.js";
 import { useAuthStore } from "@/stores/auth.js";
 import { useToast } from "@/composables/useToast.js";
 
@@ -14,6 +15,7 @@ import BaseSpinner from "@/components/ui/BaseSpinner.vue";
 import EmptyState from "@/components/ui/EmptyState.vue";
 import SummaryCard from "@/components/dashboard/SummaryCard.vue";
 import PaeAlertPanel from "@/components/dashboard/PaeAlertPanel.vue";
+import ProducersMap from "@/components/dashboard/ProducersMap.vue";
 import DonutChart from "@/components/charts/DonutChart.vue";
 import BarChart from "@/components/charts/BarChart.vue";
 
@@ -25,6 +27,9 @@ const recalculating = ref(false);
 const error = ref("");
 const items = ref([]);
 const lastCalculatedAt = ref(null);
+const lastDataUpdate = ref(null);
+const mapPoints = ref([]);
+const mapLoading = ref(false);
 
 const stats = computed(() => buildDashboardStats(items.value));
 const paeList = computed(() => extractPaeList(items.value));
@@ -82,10 +87,37 @@ async function load() {
       const t = it.calculatedAt ? new Date(it.calculatedAt).getTime() : 0;
       return t > latest ? t : latest;
     }, 0);
+    loadLastDataUpdate();
+    loadMapPoints();
   } catch (e) {
     error.value = extractApiError(e).message;
   } finally {
     loading.value = false;
+  }
+}
+
+// Ultima atualizacao dos dados vindos do Coletum: o endpoint /suppliers ordena por
+// meta_data.updated_at desc, entao a 1a pagina traz o registro mais recente.
+async function loadLastDataUpdate() {
+  try {
+    const res = await suppliersService.listSuppliers({ page: 1, pageSize: 1 });
+    const meta = (res.data || [])[0]?.meta_data;
+    lastDataUpdate.value = meta?.updated_at || meta?.created_at || null;
+  } catch {
+    lastDataUpdate.value = null; // nao deve quebrar o dashboard
+  }
+}
+
+// Carrega as localizacoes dos produtores (lat/lng) para o mapa.
+async function loadMapPoints() {
+  mapLoading.value = true;
+  try {
+    const res = await suppliersService.getLocations();
+    mapPoints.value = res.data || [];
+  } catch {
+    mapPoints.value = []; // mapa vazio nao deve quebrar o dashboard
+  } finally {
+    mapLoading.value = false;
   }
 }
 
@@ -108,6 +140,24 @@ const lastLabel = computed(() => {
   return new Date(lastCalculatedAt.value).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" });
 });
 
+// --- Exportacao de graficos em PDF ---------------------------------------
+const distRef = ref(null); // container do donut + legenda
+const catBarRef = ref(null); // container do grafico de barras por categoria
+const exportingKey = ref("");
+
+async function downloadChart(el, { title, filename, key }) {
+  if (!el) return;
+  exportingKey.value = key;
+  try {
+    await exportElementToPdf(el, { title, filename });
+    toast.success("PDF gerado com sucesso.");
+  } catch {
+    toast.error("Não foi possível gerar o PDF do gráfico.");
+  } finally {
+    exportingKey.value = "";
+  }
+}
+
 // Carrega os indicadores automaticamente ao entrar na tela (sem exigir clique em "Atualizar").
 onMounted(load);
 </script>
@@ -117,10 +167,7 @@ onMounted(load);
     <div class="dash__head">
       <div>
         <h2>Visão Geral</h2>
-        <p class="muted">
-          Panorama dos fornecedores avaliados no PQFL.
-          <span v-if="lastLabel"> Última atualização do cálculo: <strong>{{ lastLabel }}</strong>.</span>
-        </p>
+        <p class="muted">Panorama dos fornecedores avaliados no PQFL.</p>
       </div>
       <div class="flex gap-sm">
         <BaseButton variant="ghost" @click="load">Atualizar</BaseButton>
@@ -149,6 +196,21 @@ onMounted(load);
     </EmptyState>
 
     <template v-else>
+      <!-- Ultimas atualizacoes -->
+      <div class="updates">
+        <span class="updates__title">Últimas atualizações</span>
+        <span class="updates__item">
+          <span class="updates__dot updates__dot--data"></span>
+          Coleta de dados (Coletum):
+          <strong>{{ lastDataUpdate ? formatDateTime(lastDataUpdate) : "—" }}</strong>
+        </span>
+        <span class="updates__item">
+          <span class="updates__dot updates__dot--calc"></span>
+          Recálculo de pontuações:
+          <strong>{{ lastLabel || "—" }}</strong>
+        </span>
+      </div>
+
       <!-- KPIs -->
       <div class="grid grid-cards">
         <SummaryCard label="Produtores avaliados" :value="formatNumber(stats.total)" icon="users" hint="Total no banco calculado" />
@@ -178,10 +240,34 @@ onMounted(load);
         />
       </div>
 
+      <!-- Mapa dos produtores -->
+      <BaseCard
+        title="Mapa dos produtores"
+        :subtitle="mapPoints.length
+          ? `${mapPoints.length} produtor(es) com localização registrada`
+          : 'Localização de cada produtor (GPS do formulário)'"
+      >
+        <EmptyState
+          v-if="!mapLoading && !mapPoints.length"
+          title="Sem localização disponível"
+          message="Nenhum produtor possui coordenadas de GPS no formulário do Coletum."
+        />
+        <ProducersMap v-else :points="mapPoints" />
+      </BaseCard>
+
       <!-- Distribuicao + categorias -->
       <div class="grid grid-2">
         <BaseCard title="Distribuição por grupo" subtitle="Clique em um grupo para ver as ações padrão (G1 / G2 / G3)">
-          <div class="dist">
+          <template #actions>
+            <BaseButton
+              variant="ghost"
+              :loading="exportingKey === 'dist'"
+              @click="downloadChart(distRef, { title: 'Distribuição por grupo', filename: 'distribuicao-por-grupo.pdf', key: 'dist' })"
+            >
+              Baixar PDF
+            </BaseButton>
+          </template>
+          <div class="dist" ref="distRef">
             <DonutChart
               :segments="donutSegments"
               :center-value="formatNumber(stats.total)"
@@ -257,7 +343,18 @@ onMounted(load);
         </BaseCard>
 
         <BaseCard title="Conformidade média por categoria BPA" subtitle="Média do rawScore (%) entre todos os produtores">
-          <BarChart :items="categoryBars" :max="100" />
+          <template #actions>
+            <BaseButton
+              variant="ghost"
+              :loading="exportingKey === 'catbar'"
+              @click="downloadChart(catBarRef, { title: 'Conformidade média por categoria BPA', filename: 'conformidade-media-por-categoria.pdf', key: 'catbar' })"
+            >
+              Baixar PDF
+            </BaseButton>
+          </template>
+          <div ref="catBarRef">
+            <BarChart :items="categoryBars" :max="100" />
+          </div>
         </BaseCard>
       </div>
 
@@ -294,6 +391,45 @@ onMounted(load);
 .dash__head p {
   margin-top: 4px;
   font-size: 0.9rem;
+}
+.updates {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 20px;
+  padding: 12px 16px;
+  background: var(--c-surface-2, rgba(148, 163, 184, 0.08));
+  border: 1px solid var(--c-border);
+  border-radius: 12px;
+  font-size: 0.84rem;
+  color: var(--c-text-soft);
+}
+.updates__title {
+  font-weight: 700;
+  color: var(--c-text);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  font-size: 0.72rem;
+}
+.updates__item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.updates__item strong {
+  color: var(--c-text);
+}
+.updates__dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+.updates__dot--data {
+  background: #275f30;
+}
+.updates__dot--calc {
+  background: #2563eb;
 }
 .dist {
   display: flex;

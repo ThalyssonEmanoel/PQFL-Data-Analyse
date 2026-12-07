@@ -41,6 +41,18 @@ class SuppliersCalculatedController {
     }
   }
 
+  // Retorna as localizacoes (lat/lng) dos produtores para plotagem no mapa.
+  static async locations(req, res) {
+    try {
+      const service = new CategorizeService();
+      const result = await service.listLocations();
+      return res.status(HttpStatusCodes.OK.code).json(result);
+    } catch (error) {
+      const { status, body } = buildErrorPayload(error);
+      return res.status(status).json(body);
+    }
+  }
+
   // Retorna o historico de periodos de um produtor (para comparacao entre periodos).
   static async producerPeriods(req, res) {
     try {

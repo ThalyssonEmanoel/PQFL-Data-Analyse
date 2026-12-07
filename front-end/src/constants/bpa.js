@@ -74,6 +74,33 @@ export const CATEGORY_LABELS = BPA_CATEGORIES.reduce((acc, c) => {
   return acc;
 }, {});
 
+// Converte um numero inteiro (1..14) em algarismo romano. As 14 categorias BPA
+// correspondem aos itens I a XIV do checklist oficial do MAPA.
+export function toRoman(num) {
+  const table = [
+    [10, "X"],
+    [9, "IX"],
+    [5, "V"],
+    [4, "IV"],
+    [1, "I"],
+  ];
+  let n = Number(num) || 0;
+  let out = "";
+  for (const [value, symbol] of table) {
+    while (n >= value) {
+      out += symbol;
+      n -= value;
+    }
+  }
+  return out;
+}
+
+// Mapa key -> { index (1-based), roman } para numerar as categorias na tela do produtor.
+export const CATEGORY_NUMBER = BPA_CATEGORIES.reduce((acc, c, i) => {
+  acc[c.key] = { index: i + 1, roman: toRoman(i + 1) };
+  return acc;
+}, {});
+
 // ---------------------------------------------------------------------------
 // Catalogo de acoes padrao (espelho de PBPA_ACTIONS_BY_CATEGORY, PAE_ACTIONS e
 // das acoes extras de G1 no back-end). Usado para exibir, no dashboard, todas as

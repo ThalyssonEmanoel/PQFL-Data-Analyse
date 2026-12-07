@@ -10,7 +10,13 @@
     "dev": "nodemon server.js",
     "seed": "node scripts/seed.js",
     "keys:generate": "node scripts/generate-keys.js",
-    "worker": "node scripts/worker.js"
+    "worker": "node scripts/worker.js",
+    "db:up": "docker compose -f ../docker-compose.yml up -d",
+    "db:down": "docker compose -f ../docker-compose.yml down",
+    "db:migrate": "node scripts/migrate.js",
+    "db:migrate-from-mongo": "node scripts/migrate-mongo-to-postgres.js",
+    "sync": "node scripts/sync-coletum.js",
+    "docs:campos": "node scripts/generate-docs-fields.js"
   },
   "repository": {
     "type": "git",
@@ -31,8 +37,9 @@
     "helmet": "^8.2.0",
     "ioredis": "^5.11.0",
     "jsonwebtoken": "^9.0.3",
-    "mongoose": "^9.6.1",
     "nodemailer": "^8.0.9",
+    "pdfkit": "^0.19.1",
+    "pg": "^8.23.1",
     "pino": "^10.3.1",
     "pino-http": "^11.0.0",
     "rate-limit-redis": "^5.0.0",
@@ -41,6 +48,7 @@
     "zod": "^4.4.3"
   },
   "devDependencies": {
+    "mongoose": "^9.13.1",
     "nodemon": "^3.1.14"
   }
 }

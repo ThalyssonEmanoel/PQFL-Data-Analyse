@@ -19,7 +19,7 @@ class TokenService {
       {
         algorithm: jwtConfig.algorithm,
         expiresIn: jwtConfig.accessTtl,
-        subject: String(user._id),
+        subject: String(user.id),
         issuer: jwtConfig.issuer,
         audience: jwtConfig.audience,
         jwtid: jti,
@@ -38,7 +38,7 @@ class TokenService {
       {
         algorithm: jwtConfig.algorithm,
         expiresIn: ttl,
-        subject: String(user._id),
+        subject: String(user.id),
         issuer: jwtConfig.issuer,
         audience: jwtConfig.audience,
         jwtid: jti,

@@ -3,8 +3,10 @@ import { ref, computed, onMounted } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import suppliersService from "@/services/suppliersService.js";
 import { extractApiError } from "@/services/http.js";
-import { BPA_CATEGORIES, groupMeta, CPP_LIMIT } from "@/constants/bpa.js";
+import { BPA_CATEGORIES, groupMeta, CPP_LIMIT, CATEGORY_NUMBER } from "@/constants/bpa.js";
 import { formatNumber, formatScore, formatPercent, formatDateTime } from "@/utils/format.js";
+import { exportElementToPdf, safeFileName } from "@/utils/exportPdf.js";
+import { useToast } from "@/composables/useToast.js";
 
 import BaseCard from "@/components/ui/BaseCard.vue";
 import BaseButton from "@/components/ui/BaseButton.vue";
@@ -18,6 +20,7 @@ import PeriodComparisonPanel from "@/components/produtor/PeriodComparisonPanel.v
 
 const route = useRoute();
 const router = useRouter();
+const toast = useToast();
 
 const loading = ref(true);
 const error = ref("");
@@ -62,10 +65,12 @@ const meta = computed(() => groupMeta(producer.value?.group));
 // Categorias ordenadas conforme a regra de negocio (peso), com o score salvo.
 const categories = computed(() => {
   const scores = producer.value?.categoryScores || {};
-  return BPA_CATEGORIES.map((cat) => {
+  return BPA_CATEGORIES.map((cat, i) => {
     const cs = scores[cat.key] || {};
     return {
       key: cat.key,
+      index: i + 1,
+      roman: CATEGORY_NUMBER[cat.key]?.roman || String(i + 1),
       label: cat.label,
       weight: cat.weight,
       rawScore: cs.rawScore ?? 0,
@@ -93,6 +98,7 @@ const cppHigh = computed(() => metrics.value.cpp != null && metrics.value.cpp > 
 const diagnostics = computed(() =>
   (actions.value.factorDiagnostics || [])
     .slice()
+    .map((d) => ({ ...d, roman: CATEGORY_NUMBER[d.key]?.roman || "" }))
     .sort((a, b) => a.conformity - b.conformity)
 );
 
@@ -125,6 +131,52 @@ function openCategory(key) {
   selectedCategoryKey.value = key;
   categoryModalOpen.value = true;
 }
+
+// --- Exportacao do grafico de conformidade em PDF ------------------------
+const catChartRef = ref(null);
+const exportingChart = ref(false);
+
+// --- Exportacao do formulario completo em PDF (endpoint do back-end) -----
+const exportingForm = ref(false);
+
+async function downloadForm() {
+  if (!producer.value?._id) return;
+  exportingForm.value = true;
+  try {
+    const res = await suppliersService.downloadFormPdf(producer.value._id);
+    const blob = new Blob([res.data], { type: "application/pdf" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `formulario-${producer.value.producerName || "produtor"}.pdf`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    toast.success("Formulário exportado em PDF.");
+  } catch {
+    toast.error("Não foi possível exportar o formulário.");
+  } finally {
+    exportingForm.value = false;
+  }
+}
+
+async function downloadCategoryChart() {
+  if (!catChartRef.value) return;
+  exportingChart.value = true;
+  try {
+    const name = producer.value?.producerName || "produtor";
+    await exportElementToPdf(catChartRef.value, {
+      title: `Conformidade por categoria — ${name}`,
+      filename: safeFileName(`conformidade-${name}`),
+    });
+    toast.success("PDF gerado com sucesso.");
+  } catch {
+    toast.error("Não foi possível gerar o PDF do gráfico.");
+  } finally {
+    exportingChart.value = false;
+  }
+}
 </script>
 
 <template>
@@ -148,6 +200,12 @@ function openCategory(key) {
             </div>
             <p class="muted mono">ID: {{ producer.producerId || "—" }} · doc {{ producer._id }}</p>
             <p class="muted">Calculado em {{ formatDateTime(producer.calculatedAt) }}</p>
+
+            <div class="hero__actions">
+              <BaseButton variant="subtle" :loading="exportingForm" @click="downloadForm">
+                Exportar formulário (PDF)
+              </BaseButton>
+            </div>
 
             <div class="hero__metrics">
               <div class="metric" :class="{ 'metric--bad': cppHigh }">
@@ -201,7 +259,14 @@ function openCategory(key) {
       <!-- Categorias -->
       <div class="grid grid-2">
         <BaseCard title="Conformidade por categoria" subtitle="rawScore (%) de cada categoria BPA">
-          <BarChart :items="categoryBars" :max="100" />
+          <template #actions>
+            <BaseButton variant="ghost" :loading="exportingChart" @click="downloadCategoryChart">
+              Baixar PDF
+            </BaseButton>
+          </template>
+          <div ref="catChartRef">
+            <BarChart :items="categoryBars" :max="100" />
+          </div>
         </BaseCard>
 
         <BaseCard title="Detalhamento da pontuação" subtitle="Clique em uma categoria para ver seus campos e o que está conforme">
@@ -209,8 +274,8 @@ function openCategory(key) {
             <table class="table">
               <thead>
                 <tr>
+                  <th class="col-num">Nº</th>
                   <th>Categoria</th>
-                  <th>Peso</th>
                   <th>Conformidade</th>
                   <th>Pontos</th>
                   <th>Itens</th>
@@ -228,11 +293,11 @@ function openCategory(key) {
                   @keydown.enter.prevent="openCategory(c.key)"
                   @keydown.space.prevent="openCategory(c.key)"
                 >
+                  <td class="col-num mono muted">{{ c.roman }}</td>
                   <td>
                     <strong class="cat-name">{{ c.label }}</strong>
                     <span class="cat-chevron" aria-hidden="true">›</span>
                   </td>
-                  <td class="mono muted">{{ c.weight }}</td>
                   <td class="mono">{{ formatPercent(c.rawScore) }}</td>
                   <td class="mono"><strong>{{ formatScore(c.weightedScore) }}</strong> / {{ c.weight }}</td>
                   <td class="mono muted">{{ c.questionCount }}</td>
@@ -282,7 +347,7 @@ function openCategory(key) {
         <div class="diag">
           <div v-for="d in diagnostics" :key="d.key" class="diag__item">
             <div class="diag__head">
-              <strong>{{ d.label }}</strong>
+              <strong><span v-if="d.roman" class="diag__num mono">{{ d.roman }}.</span> {{ d.label }}</strong>
               <span
                 class="pill"
                 :style="{
@@ -305,7 +370,9 @@ function openCategory(key) {
       <!-- Modal: campos de uma categoria e sua conformidade -->
       <BaseModal
         v-model="categoryModalOpen"
-        :title="selectedDiagnostic?.label || 'Campos da categoria'"
+        :title="selectedDiagnostic
+          ? `${CATEGORY_NUMBER[selectedDiagnostic.key]?.roman ? CATEGORY_NUMBER[selectedDiagnostic.key].roman + '. ' : ''}${selectedDiagnostic.label}`
+          : 'Campos da categoria'"
         :subtitle="selectedDiagnostic
           ? `${selectedConformingCount} de ${selectedFields.length} item(ns) conforme(s) · ${formatPercent(selectedDiagnostic.conformity)} de conformidade`
           : ''"
@@ -319,7 +386,6 @@ function openCategory(key) {
               <div class="fields__text">
                 <span class="fields__label">{{ f.label }}</span>
                 <span class="fields__tags">
-                  <span v-if="f.imprescindivel" class="tag tag--impr">Imprescindível</span>
                   <span v-if="!f.found" class="tag tag--missing">Não encontrado no Coletum</span>
                   <span class="tag" :class="f.conforming ? 'tag--ok' : 'tag--bad'">
                     {{ f.conforming ? "Conforme" : "Não conforme" }}
@@ -374,6 +440,9 @@ function openCategory(key) {
 .hero__id > p {
   margin-top: 4px;
   font-size: 0.82rem;
+}
+.hero__actions {
+  margin-top: 14px;
 }
 .hero__metrics {
   display: grid;
@@ -462,6 +531,16 @@ function openCategory(key) {
   color: var(--c-text);
   font-weight: 600;
   font-size: 0.86rem;
+}
+.col-num {
+  width: 44px;
+  text-align: center;
+  white-space: nowrap;
+}
+.diag__num {
+  color: var(--c-text-muted);
+  font-weight: 700;
+  margin-right: 2px;
 }
 .row-click {
   cursor: pointer;
@@ -552,10 +631,6 @@ function openCategory(key) {
 .tag--bad {
   background: rgba(239, 68, 68, 0.12);
   color: #ef4444;
-}
-.tag--impr {
-  background: rgba(37, 95, 48, 0.12);
-  color: #275f30;
 }
 .tag--missing {
   background: rgba(148, 163, 184, 0.18);

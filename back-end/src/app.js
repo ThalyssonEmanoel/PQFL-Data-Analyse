@@ -4,9 +4,9 @@ import cors from "cors";
 import cookieParser from "cookie-parser";
 import compression from "compression";
 import pinoHttp from "pino-http";
-import mongoose from "mongoose";
 
 import logger from "./config/logger.js";
+import { pingDatabase } from "./config/database.js";
 import { isRedisEnabled, getRedis } from "./config/redis.js";
 import requestId from "./middlewares/requestId.js";
 import errorHandler, { notFound } from "./middlewares/errorHandler.js";
@@ -70,7 +70,7 @@ app.use(cookieParser());
 
 // Health check (sem autenticacao) — usado por LB/orquestrador (secao 8.6).
 app.get("/health", async (_req, res) => {
-  const db = mongoose.connection.readyState === 1 ? "up" : "down";
+  const db = (await pingDatabase()) ? "up" : "down";
   let redis = "disabled";
   if (isRedisEnabled()) {
     try {

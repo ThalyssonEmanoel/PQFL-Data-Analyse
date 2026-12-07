@@ -1,19 +1,23 @@
-import mongoose from "mongoose";
+// Tabela: sync_state. Estado da sincronizacao com o Coletum (uma linha por formulario).
 
-const { Schema } = mongoose;
+export const SYNC_STATE_UPDATABLE_COLUMNS = {
+  lastSyncedAt: "last_synced_at",
+  lastFullSyncAt: "last_full_sync_at",
+  totalRecords: "total_records",
+  lastRunRequests: "last_run_requests",
+  lastRunAt: "last_run_at",
+};
 
-const SyncStateSchema = new Schema(
-  {
-    formId: { type: String, required: true, unique: true, index: true },
-    lastSyncedAt: { type: Date, default: null },
-    lastFullSyncAt: { type: Date, default: null },
-    totalRecords: { type: Number, default: 0 },
-    lastRunRequests: { type: Number, default: 0 },
-    lastRunAt: { type: Date, default: null },
-  },
-  { timestamps: true, collection: "sync_state" }
-);
-
-const SyncState = mongoose.models.SyncState || mongoose.model("SyncState", SyncStateSchema);
-
-export default SyncState;
+export const toSyncState = (row) =>
+  row
+    ? {
+        formId: row.form_id,
+        lastSyncedAt: row.last_synced_at,
+        lastFullSyncAt: row.last_full_sync_at,
+        totalRecords: row.total_records,
+        lastRunRequests: row.last_run_requests,
+        lastRunAt: row.last_run_at,
+        createdAt: row.created_at,
+        updatedAt: row.updated_at,
+      }
+    : null;

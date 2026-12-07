@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { UUID_REGEX } from "../utils/uuid.js";
 
 const optionalTrimmedString = z.preprocess(
   (value) => {
@@ -9,19 +10,19 @@ const optionalTrimmedString = z.preprocess(
   z.string().min(1)
 ).optional();
 
-const optionalObjectId = z.preprocess(
+const optionalUuid = z.preprocess(
   (value) => {
     if (typeof value !== "string") return value;
     const trimmed = value.trim();
-    return trimmed === "" ? undefined : trimmed;
+    return trimmed === "" ? undefined : trimmed.toLowerCase();
   },
-  z.string().regex(/^[0-9a-fA-F]{24}$/)
+  z.string().regex(UUID_REGEX, "Id invalido (uuid esperado)")
 ).optional();
 
 export const listCalculatedQuerySchema = z.object({
   page: z.coerce.number().int().min(1).default(1),
   page_size: z.coerce.number().int().min(1).max(500).default(50),
-  _id: optionalObjectId,
+  _id: optionalUuid,
   nome: optionalTrimmedString,
 });
 

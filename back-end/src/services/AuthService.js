@@ -2,6 +2,7 @@ import bcrypt from "bcryptjs";
 import { randomUUID } from "node:crypto";
 import UserRepository from "../repositories/UserRepository.js";
 import RefreshTokenRepository from "../repositories/RefreshTokenRepository.js";
+import { isUserLocked } from "../models/User.js";
 import TokenService from "./TokenService.js";
 import MailService from "./MailService.js";
 import AuditService from "./AuditService.js";
@@ -26,7 +27,7 @@ const COMMON_PASSWORDS = new Set([
 ]);
 
 const safeUser = (user) => ({
-  id: String(user._id),
+  id: String(user.id),
   email: user.email,
   role: user.role,
   emailVerified: user.emailVerified,
@@ -69,7 +70,7 @@ class AuthService {
     await AuditService.record({
       action: "user.register",
       actorId,
-      targetId: user._id,
+      targetId: user.id,
       subject: user.email,
       metadata: { role },
       req,
@@ -89,8 +90,8 @@ class AuthService {
       throw new AppError("Credenciais invalidas", HttpStatusCodes.UNAUTHORIZED.code, "INVALID_CREDENTIALS");
     }
 
-    if (user.isLocked()) {
-      await AuditService.record({ action: "login.locked", targetId: user._id, subject: email, req });
+    if (isUserLocked(user)) {
+      await AuditService.record({ action: "login.locked", targetId: user.id, subject: email, req });
       throw new AppError("Conta temporariamente bloqueada. Tente novamente mais tarde.", 423, "ACCOUNT_LOCKED");
     }
 
@@ -102,8 +103,8 @@ class AuthService {
         update.lockedUntil = new Date(Date.now() + LOCK_MINUTES * 60 * 1000);
         update.failedLoginAttempts = 0;
       }
-      await UserRepository.updateById(user._id, { $set: update });
-      await AuditService.record({ action: "login.failed", targetId: user._id, subject: email, metadata: { attempts }, req });
+      await UserRepository.updateById(user.id, update);
+      await AuditService.record({ action: "login.failed", targetId: user.id, subject: email, metadata: { attempts }, req });
       throw new AppError("Credenciais invalidas", HttpStatusCodes.UNAUTHORIZED.code, "INVALID_CREDENTIALS");
     }
 
@@ -117,10 +118,13 @@ class AuthService {
 
     const tokens = await AuthService.issueTokenPair(user, { clientType, ip, userAgent, familyId: randomUUID() });
 
-    await UserRepository.updateById(user._id, {
-      $set: { lastLoginAt: new Date(), lastLoginIp: ip ?? null, failedLoginAttempts: 0, lockedUntil: null },
+    await UserRepository.updateById(user.id, {
+      lastLoginAt: new Date(),
+      lastLoginIp: ip ?? null,
+      failedLoginAttempts: 0,
+      lockedUntil: null,
     });
-    await AuditService.record({ action: "login.success", targetId: user._id, subject: email, metadata: { clientType }, req });
+    await AuditService.record({ action: "login.success", targetId: user.id, subject: email, metadata: { clientType }, req });
 
     return { user: safeUser(user), ...tokens };
   }
@@ -132,7 +136,7 @@ class AuthService {
     await TokenService.persistRefreshToken({
       token: refresh.token,
       jti: refresh.jti,
-      userId: user._id,
+      userId: user.id,
       familyId,
       expiresAt: refresh.expiresAt,
       clientType,
@@ -218,11 +222,12 @@ class AuthService {
     if (!user || !user.emailVerificationExpiresAt || user.emailVerificationExpiresAt.getTime() < Date.now()) {
       throw new AppError("Token de confirmacao invalido ou expirado", HttpStatusCodes.BAD_REQUEST.code, "TOKEN_INVALID");
     }
-    await UserRepository.updateById(user._id, {
-      $set: { emailVerified: true },
-      $unset: { emailVerificationTokenHash: 1, emailVerificationExpiresAt: 1 },
+    await UserRepository.updateById(user.id, {
+      emailVerified: true,
+      emailVerificationTokenHash: null,
+      emailVerificationExpiresAt: null,
     });
-    await AuditService.record({ action: "email.confirmed", targetId: user._id, subject: user.email });
+    await AuditService.record({ action: "email.confirmed", targetId: user.id, subject: user.email });
     return { success: true, email: user.email };
   }
 
@@ -231,14 +236,12 @@ class AuthService {
     const user = await UserRepository.findByEmail(email);
     if (user && !user.emailVerified) {
       const token = generateRandomToken();
-      await UserRepository.updateById(user._id, {
-        $set: {
-          emailVerificationTokenHash: sha256(token),
-          emailVerificationExpiresAt: new Date(Date.now() + EMAIL_VERIFY_TTL_MS),
-        },
+      await UserRepository.updateById(user.id, {
+        emailVerificationTokenHash: sha256(token),
+        emailVerificationExpiresAt: new Date(Date.now() + EMAIL_VERIFY_TTL_MS),
       });
       await MailService.sendConfirmationEmail({ to: user.email, token });
-      await AuditService.record({ action: "email.resend", targetId: user._id, subject: email, req });
+      await AuditService.record({ action: "email.resend", targetId: user.id, subject: email, req });
     }
     return { success: true };
   }
@@ -248,14 +251,12 @@ class AuthService {
     const user = await UserRepository.findByEmail(email);
     if (user) {
       const token = generateRandomToken();
-      await UserRepository.updateById(user._id, {
-        $set: {
-          passwordResetTokenHash: sha256(token),
-          passwordResetExpiresAt: new Date(Date.now() + PASSWORD_RESET_TTL_MS),
-        },
+      await UserRepository.updateById(user.id, {
+        passwordResetTokenHash: sha256(token),
+        passwordResetExpiresAt: new Date(Date.now() + PASSWORD_RESET_TTL_MS),
       });
       await MailService.sendPasswordResetEmail({ to: user.email, token });
-      await AuditService.record({ action: "password.forgot", targetId: user._id, subject: email, req });
+      await AuditService.record({ action: "password.forgot", targetId: user.id, subject: email, req });
     }
     return { success: true };
   }
@@ -273,20 +274,19 @@ class AuthService {
     const wasFirstAccess = !user.passwordHash;
     const passwordHash = await AuthService.hashPassword(newPassword);
 
-    await UserRepository.updateById(user._id, {
-      $set: {
-        passwordHash,
-        passwordChangedAt: new Date(),
-        // Clicar no link prova controle do e-mail: confirma no primeiro acesso.
-        emailVerified: wasFirstAccess ? true : user.emailVerified,
-      },
-      $unset: { passwordResetTokenHash: 1, passwordResetExpiresAt: 1 },
+    await UserRepository.updateById(user.id, {
+      passwordHash,
+      passwordChangedAt: new Date(),
+      // Clicar no link prova controle do e-mail: confirma no primeiro acesso.
+      emailVerified: wasFirstAccess ? true : user.emailVerified,
+      passwordResetTokenHash: null,
+      passwordResetExpiresAt: null,
     });
 
     // Logout global: invalida refresh tokens de todos os dispositivos.
-    await RefreshTokenRepository.revokeAllForUser(user._id);
+    await RefreshTokenRepository.revokeAllForUser(user.id);
     await MailService.sendPasswordChangedNotice({ to: user.email });
-    await AuditService.record({ action: "password.reset", targetId: user._id, subject: user.email, metadata: { firstAccess: wasFirstAccess }, req });
+    await AuditService.record({ action: "password.reset", targetId: user.id, subject: user.email, metadata: { firstAccess: wasFirstAccess }, req });
 
     return { success: true };
   }

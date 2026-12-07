@@ -1,75 +1,52 @@
-import mongoose from "mongoose";
+// Tabela: users (ver src/database/migrations).
 
-const { Schema } = mongoose;
-
-// Papeis suportados. Enum (nunca flag booleana) para permitir novas roles sem migracao.
+// Papeis suportados. Enum (nunca flag booleana). Para uma nova role, inclua aqui e
+// altere o CHECK da coluna users.role em uma nova migration.
 export const ROLES = ["admin", "member"];
 
-const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-
-const UserSchema = new Schema(
-  {
-    email: {
-      type: String,
-      required: true,
-      unique: true,
-      lowercase: true,
-      trim: true,
-      index: true,
-      match: [EMAIL_REGEX, "E-mail invalido"],
-    },
-    // Nulo ate o usuario definir a senha no primeiro acesso (fluxo de reset).
-    passwordHash: { type: String, default: null },
-    role: { type: String, enum: ROLES, default: "member", index: true },
-
-    emailVerified: { type: Boolean, default: false },
-    // Tokens guardados SEMPRE como hash (SHA-256). O valor em texto vai por e-mail.
-    emailVerificationTokenHash: { type: String, default: null, index: true },
-    emailVerificationExpiresAt: { type: Date, default: null },
-    passwordResetTokenHash: { type: String, default: null, index: true },
-    passwordResetExpiresAt: { type: Date, default: null },
-
-    // Mitigacao de brute-force.
-    failedLoginAttempts: { type: Number, default: 0 },
-    lockedUntil: { type: Date, default: null },
-
-    // Auditoria: qual admin cadastrou este usuario.
-    createdByUserId: { type: Schema.Types.ObjectId, ref: "User", default: null },
-
-    lastLoginAt: { type: Date, default: null },
-    lastLoginIp: { type: String, default: null },
-    passwordChangedAt: { type: Date, default: null },
-
-    // Integracao futura com Google (secao 5). Sem default: ausente quando nao usado.
-    googleId: { type: String },
-  },
-  { timestamps: true, collection: "users" }
-);
-
-// Unique apenas sobre valores string (partial index). Evita o conflito classico de
-// multiplos `googleId: null` que o `sparse` NAO resolve quando o campo e setado como null.
-UserSchema.index(
-  { googleId: 1 },
-  { unique: true, partialFilterExpression: { googleId: { $type: "string" } } }
-);
-
-// Nunca expor hashes/segredos ao serializar o documento.
-UserSchema.set("toJSON", {
-  virtuals: true,
-  transform: (_doc, ret) => {
-    delete ret.passwordHash;
-    delete ret.emailVerificationTokenHash;
-    delete ret.passwordResetTokenHash;
-    delete ret.__v;
-    return ret;
-  },
-});
-
-// Conveniencia: conta bloqueada por tentativas de login.
-UserSchema.methods.isLocked = function isLocked() {
-  return Boolean(this.lockedUntil && this.lockedUntil.getTime() > Date.now());
+// Colunas que podem ser atualizadas via UserRepository.updateById (camelCase -> coluna).
+export const USER_UPDATABLE_COLUMNS = {
+  email: "email",
+  passwordHash: "password_hash",
+  role: "role",
+  emailVerified: "email_verified",
+  emailVerificationTokenHash: "email_verification_token_hash",
+  emailVerificationExpiresAt: "email_verification_expires_at",
+  passwordResetTokenHash: "password_reset_token_hash",
+  passwordResetExpiresAt: "password_reset_expires_at",
+  failedLoginAttempts: "failed_login_attempts",
+  lockedUntil: "locked_until",
+  lastLoginAt: "last_login_at",
+  lastLoginIp: "last_login_ip",
+  passwordChangedAt: "password_changed_at",
+  googleId: "google_id",
 };
 
-const User = mongoose.models.User || mongoose.model("User", UserSchema);
+// Linha do banco -> objeto de dominio (uso interno; contem hashes — nunca devolver direto na API).
+export const toUser = (row) =>
+  row
+    ? {
+        id: row.id,
+        email: row.email,
+        passwordHash: row.password_hash,
+        role: row.role,
+        emailVerified: row.email_verified,
+        emailVerificationTokenHash: row.email_verification_token_hash,
+        emailVerificationExpiresAt: row.email_verification_expires_at,
+        passwordResetTokenHash: row.password_reset_token_hash,
+        passwordResetExpiresAt: row.password_reset_expires_at,
+        failedLoginAttempts: row.failed_login_attempts,
+        lockedUntil: row.locked_until,
+        createdByUserId: row.created_by_user_id,
+        lastLoginAt: row.last_login_at,
+        lastLoginIp: row.last_login_ip,
+        passwordChangedAt: row.password_changed_at,
+        googleId: row.google_id,
+        createdAt: row.created_at,
+        updatedAt: row.updated_at,
+      }
+    : null;
 
-export default User;
+// Conta bloqueada por tentativas de login.
+export const isUserLocked = (user) =>
+  Boolean(user?.lockedUntil && new Date(user.lockedUntil).getTime() > Date.now());

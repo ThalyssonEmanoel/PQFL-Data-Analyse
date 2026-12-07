@@ -49,7 +49,7 @@ const getSwaggerOptions = () => {
           get: {
             tags: ["System"],
             summary: "Health check (sem autenticacao)",
-            description: "Retorna o status da API e de suas dependencias (Mongo e Redis).",
+            description: "Retorna o status da API e de suas dependencias (PostgreSQL e Redis).",
             security: [],
             responses: {
               200: {

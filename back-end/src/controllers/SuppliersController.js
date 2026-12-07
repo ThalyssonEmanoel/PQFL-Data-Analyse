@@ -2,6 +2,20 @@ import SuppliersService from "../services/SuppliersService.js";
 import HttpStatusCodes from "../utils/HttpStatusCodes.js";
 import { listSuppliersQuerySchema } from "../schemas/supplierSchema.js";
 import buildErrorPayload from "../utils/buildErrorPayload.js";
+import SupplierRepository from "../repositories/SupplierRepository.js";
+import SupplierCalculatedRepository from "../repositories/SupplierCalculatedRepository.js";
+import { createPdfDocument, writeFormPdf } from "../services/FormPdfService.js";
+
+// Gera um nome de arquivo seguro (sem acentos/espacos) para o PDF.
+const safeFileName = (label, ext = "pdf") => {
+  const base = String(label || "formulario")
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "")
+    .replace(/[^a-zA-Z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .toLowerCase();
+  return `${base || "formulario"}.${ext}`;
+};
 
 // Handlers HTTP para operacoes de fornecedores.
 class SuppliersController {
@@ -36,6 +50,36 @@ class SuppliersController {
         nome: query.nome,
       });
       return res.status(HttpStatusCodes.OK.code).json(result);
+    } catch (error) {
+      const { status, body } = buildErrorPayload(error);
+      return res.status(status).json(body);
+    }
+  }
+
+  // Exporta o formulario de um produtor (respostas + resumo da pontuacao) em PDF.
+  static async exportFormPdf(req, res) {
+    try {
+      const { id } = req.params;
+      const supplier = await SupplierRepository.findById(id);
+      if (!supplier) {
+        return res
+          .status(HttpStatusCodes.NOT_FOUND.code)
+          .json({ message: "Formulário não encontrado." });
+      }
+      // Calculado e opcional: se ausente, o PDF sai apenas com as respostas.
+      const calculated = await SupplierCalculatedRepository.findById(id);
+
+      const producerName = calculated?.producerName || supplier?.answer?._nome350925 || "formulario";
+      res.setHeader("Content-Type", "application/pdf");
+      res.setHeader(
+        "Content-Disposition",
+        `attachment; filename="${safeFileName(`formulario-${producerName}`)}"`
+      );
+
+      const doc = createPdfDocument();
+      doc.pipe(res);
+      writeFormPdf(doc, { supplier, calculated });
+      doc.end();
     } catch (error) {
       const { status, body } = buildErrorPayload(error);
       return res.status(status).json(body);

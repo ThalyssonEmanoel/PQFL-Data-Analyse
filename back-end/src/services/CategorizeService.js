@@ -2,10 +2,8 @@ import SupplierRepository from "../repositories/SupplierRepository.js";
 import SupplierCalculatedRepository from "../repositories/SupplierCalculatedRepository.js";
 import { mapAndScoreProducer } from "./Categorize/scoring.js";
 import { buildProducerPeriodDataset } from "./Categorize/period-dataset.js";
+import { extractLocationPoint } from "../utils/geo.js";
 import coletumConfig from "../config/coletum.js";
-
-// Escapa caracteres especiais usados em regex para buscas textuais seguras.
-const escapeRegex = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 // Extrai o nome do fornecedor a partir do payload original (answer._nome350925).
 const extractProducerName = (supplier, fallback) => {
@@ -14,7 +12,7 @@ const extractProducerName = (supplier, fallback) => {
   return fallback ?? null;
 };
 
-// Monta o documento a ser persistido em "suppliers-calculated".
+// Monta o registro a ser persistido em "suppliers_calculated".
 const buildCalculatedDoc = (supplier, scoreResult) => ({
   _id: supplier._id,
   coletumId: supplier.coletumId,
@@ -31,13 +29,13 @@ const buildCalculatedDoc = (supplier, scoreResult) => ({
   calculatedAt: new Date(),
 });
 
-// Orquestra o calculo de pontuacao/classificacao e persiste em "suppliers-calculated".
+// Orquestra o calculo de pontuacao/classificacao e persiste em "suppliers_calculated".
 class CategorizeService {
   constructor({ formId } = {}) {
     this.formId = formId ?? coletumConfig.formId;
   }
 
-  // Calcula todos os fornecedores presentes no Mongo e faz upsert incremental.
+  // Calcula todos os fornecedores presentes no banco e faz upsert incremental.
   async calculateAll() {
     const suppliers = await SupplierRepository.findAllByFormId(this.formId);
     let processed = 0;
@@ -64,12 +62,10 @@ class CategorizeService {
     };
   }
 
-  // Lista calculados paginados; aceita filtros por _id e nome (regex em producerName).
+  // Lista calculados paginados; aceita filtros por _id e nome (busca parcial em producerName).
   async listPaginated({ page = 1, pageSize = 50, id, nome } = {}) {
     const skip = (page - 1) * pageSize;
-    const filters = {};
-    if (id) filters._id = id;
-    if (nome) filters.producerName = { $regex: escapeRegex(nome), $options: "i" };
+    const filters = { id, nome };
 
     const [items, total] = await Promise.all([
       SupplierCalculatedRepository.findPaginatedByFormId(this.formId, {
@@ -92,8 +88,39 @@ class CategorizeService {
     };
   }
 
+  // Retorna as localizacoes (lat/lng) dos produtores que possuem GPS no formulario,
+  // enriquecidas com o grupo/pontuacao vindos do calculado (quando disponivel).
+  async listLocations() {
+    const [calculated, suppliers] = await Promise.all([
+      SupplierCalculatedRepository.findSummariesByFormId(this.formId),
+      SupplierRepository.findAllByFormId(this.formId),
+    ]);
+
+    const calcById = new Map(calculated.map((c) => [String(c._id), c]));
+
+    const data = [];
+    for (const supplier of suppliers) {
+      const point = extractLocationPoint(supplier.answer);
+      if (!point) continue;
+
+      const calc = calcById.get(String(supplier._id));
+      data.push({
+        id: String(supplier._id),
+        producerId: calc?.producerId ?? null,
+        producerName: calc?.producerName ?? supplier.answer?._nome350925 ?? null,
+        group: calc?.group ?? null,
+        totalScore: calc?.totalScore ?? null,
+        inPAE: calc?.actions?.inPAE ?? false,
+        lat: point.lat,
+        lng: point.lng,
+      });
+    }
+
+    return { data, total: data.length };
+  }
+
   // Reconstroi o historico de periodos de um produtor a partir dos envios brutos
-  // (collection "suppliers"), inferindo o periodo de cada submissao. Permite que o
+  // (tabela "suppliers"), inferindo o periodo de cada submissao. Permite que o
   // front-end compare o periodo mais recente com periodos anteriores.
   //
   // `supported` indica se ha mais de um periodo comparavel: somente nesse caso o

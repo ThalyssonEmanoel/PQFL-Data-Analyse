@@ -10,6 +10,9 @@ const router = Router();
 
 // Lista todos os fornecedores, sincronizando com o Coletum quando necessario — admin.
 router.get('/suppliers/v1', authenticate, authorize('admin'), SuppliersController.listAllSuppliers);
+// Exporta o formulario de um produtor em PDF (somente leitura) — admin ou member.
+// Declarado antes da rota generica para nao ser capturado por ela.
+router.get('/suppliers/:id/pdf', authenticate, SuppliersController.exportFormPdf);
 // Lista fornecedores paginados (somente do banco local) — admin ou member.
 router.get('/suppliers', authenticate, SuppliersController.listSuppliers);
 // Forca sincronizacao completa com o Coletum — admin.

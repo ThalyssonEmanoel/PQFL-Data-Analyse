@@ -42,6 +42,19 @@ const suppliersService = {
     return data;
   },
 
+  // GET /suppliers-calculated/locations — localizacoes (lat/lng) dos produtores para o mapa.
+  // Retorna { data: [{ id, producerId, producerName, group, totalScore, inPAE, lat, lng }], total }.
+  async getLocations() {
+    const { data } = await http.get("/suppliers-calculated/locations");
+    return data;
+  },
+
+  // GET /suppliers/:id/pdf — baixa o PDF do formulario de um produtor (blob).
+  async downloadFormPdf(id) {
+    const res = await http.get(`/suppliers/${id}/pdf`, { responseType: "blob" });
+    return res; // res.data = Blob; res.headers['content-disposition'] tem o filename
+  },
+
   // GET /suppliers — fornecedores brutos (respostas originais do Coletum).
   async listSuppliers({ page = 1, pageSize = 50, id, nome } = {}) {
     const params = { page, page_size: pageSize };

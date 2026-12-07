@@ -7,7 +7,7 @@ const SuppliersCalculatedPath = {
       summary: "Calcular pontuacoes/classificacoes de TODOS os fornecedores",
       description:
         "**Permissao:** admin (operacao de escrita pesada). " +
-        "Le todos os fornecedores presentes no Mongo (collection `suppliers`), executa o calculo BPA (scoring) e faz upsert incremental no banco `suppliers-calculated`. Nenhum registro existente e apagado.",
+        "Le todos os fornecedores presentes no banco (tabela `suppliers`), executa o calculo BPA (scoring) e faz upsert incremental na tabela `suppliers_calculated`. Nenhum registro existente e apagado.",
       security: [{ bearerAuth: [] }],
       responses: {
         200: {
@@ -63,6 +63,49 @@ const SuppliersCalculatedPath = {
       },
     },
   },
+  "/suppliers-calculated/locations": {
+    get: {
+      tags: [tag],
+      summary: "Localizações (lat/lng) dos produtores para o mapa",
+      description:
+        "**Permissao:** admin ou member (somente leitura). " +
+        "Extrai o GPS (GeoJSON Point) do formulário de cada fornecedor (collection `suppliers`) e o enriquece com grupo/pontuação vindos de `suppliers-calculated`. Retorna apenas produtores que possuem coordenadas válidas.",
+      security: [{ bearerAuth: [] }],
+      responses: {
+        200: {
+          description: "Lista de localizações dos produtores.",
+          content: {
+            "application/json": {
+              schema: {
+                type: "object",
+                properties: {
+                  data: {
+                    type: "array",
+                    items: {
+                      type: "object",
+                      properties: {
+                        id: { type: "string", format: "uuid", example: "69f8cafe-e1d7-191c-6089-6ade00000000" },
+                        producerId: { type: "string", nullable: true, example: "12345" },
+                        producerName: { type: "string", nullable: true, example: "Poliana Vicente Oliveira" },
+                        group: { type: "string", nullable: true, enum: ["G1", "G2", "G3"], example: "G2" },
+                        totalScore: { type: "number", nullable: true, example: 62.5 },
+                        inPAE: { type: "boolean", example: false },
+                        lat: { type: "number", example: -10.28833 },
+                        lng: { type: "number", example: -64.14276 },
+                      },
+                    },
+                  },
+                  total: { type: "integer", example: 128 },
+                },
+              },
+            },
+          },
+        },
+        401: { description: "Nao autenticado." },
+        500: { description: "Erro interno." },
+      },
+    },
+  },
   "/suppliers-calculated": {
     get: {
       tags: [tag],
@@ -87,9 +130,9 @@ const SuppliersCalculatedPath = {
           name: "_id",
           in: "query",
           required: false,
-          description: "Filtra pelo _id do documento (mesmo _id do fornecedor em `suppliers`).",
-          schema: { type: "string", pattern: "^[0-9a-fA-F]{24}$" },
-          example: "69f8cafee1d7191c60896ade",
+          description: "Filtra pelo _id do registro (uuid; mesmo _id do fornecedor em `suppliers`).",
+          schema: { type: "string", format: "uuid" },
+          example: "69f8cafe-e1d7-191c-6089-6ade00000000",
         },
         {
           name: "nome",

@@ -1,37 +1,17 @@
-import mongoose from "mongoose";
+// Tabela: suppliers. Resposta bruta do Coletum (answer + meta_data em jsonb).
 
-const { Schema } = mongoose;
-
-const MetaDataSchema = new Schema(
-  {
-    created_at: { type: Date, required: true },
-    updated_at: { type: Date, default: null },
-    created_by_user_id: { type: Number, default: null },
-    created_by_user_name: { type: String, default: null },
-    updated_by_user_id: { type: Number, default: null },
-    updated_by_user_name: { type: String, default: null },
-    created_at_source: { type: String, default: null },
-    updated_at_source: { type: String, default: null },
-    total_size: { type: Number, default: 0 },
-    created_at_coordinates: { type: Schema.Types.Mixed, default: null },
-    updated_at_coordinates: { type: Schema.Types.Mixed, default: null },
-  },
-  { _id: false }
-);
-
-const SupplierSchema = new Schema(
-  {
-    coletumId: { type: String, required: true, unique: true, index: true },
-    formId: { type: String, required: true, index: true },
-    answer: { type: Schema.Types.Mixed, required: true },
-    meta_data: { type: MetaDataSchema, required: true },
-  },
-  { timestamps: true, collection: "suppliers" }
-);
-
-SupplierSchema.index({ "meta_data.updated_at": -1 });
-SupplierSchema.index({ "meta_data.created_at": -1 });
-
-const Supplier = mongoose.models.Supplier || mongoose.model("Supplier", SupplierSchema);
-
-export default Supplier;
+// Linha do banco -> objeto devolvido pela API. Mantem o formato da epoca do Mongo
+// (`_id`, coletumId, formId, answer, meta_data, createdAt, updatedAt) porque o
+// front-end depende dele.
+export const toSupplier = (row) =>
+  row
+    ? {
+        _id: row.id,
+        coletumId: row.coletum_id,
+        formId: row.form_id,
+        answer: row.answer,
+        meta_data: row.meta_data,
+        createdAt: row.created_at,
+        updatedAt: row.updated_at,
+      }
+    : null;

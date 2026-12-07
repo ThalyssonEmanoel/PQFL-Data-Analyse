@@ -1,9 +1,5 @@
-import mongoose from "mongoose";
-
-const { Schema } = mongoose;
-
-// Eventos sensiveis para auditoria (secao 10.2). Retencao minima recomendada: 1 ano.
-// Nao aplicamos TTL automatico aqui para nao apagar trilha de auditoria sem decisao de ops.
+// Tabela: audit_logs. Eventos sensiveis para auditoria (secao 10.2).
+// Retencao minima recomendada: 1 ano. Sem limpeza automatica de proposito.
 export const AUDIT_ACTIONS = [
   "user.register",
   "user.role_changed",
@@ -19,25 +15,18 @@ export const AUDIT_ACTIONS = [
   "calculate.triggered",
 ];
 
-const AuditLogSchema = new Schema(
-  {
-    action: { type: String, required: true, enum: AUDIT_ACTIONS, index: true },
-    // Quem executou (admin/usuario) — null para eventos anonimos/sistema.
-    actorId: { type: Schema.Types.ObjectId, ref: "User", default: null, index: true },
-    // Alvo do evento (ex.: usuario criado/alterado).
-    targetId: { type: Schema.Types.ObjectId, ref: "User", default: null, index: true },
-    // E-mail mascarado ou identificador legivel, quando nao houver actor/target id.
-    subject: { type: String, default: null },
-    metadata: { type: Schema.Types.Mixed, default: {} },
-    ip: { type: String, default: null },
-    userAgent: { type: String, default: null },
-    requestId: { type: String, default: null },
-  },
-  { timestamps: { createdAt: true, updatedAt: false }, collection: "audit_logs" }
-);
-
-AuditLogSchema.index({ createdAt: -1 });
-
-const AuditLog = mongoose.models.AuditLog || mongoose.model("AuditLog", AuditLogSchema);
-
-export default AuditLog;
+export const toAuditLog = (row) =>
+  row
+    ? {
+        id: row.id,
+        action: row.action,
+        actorId: row.actor_id,
+        targetId: row.target_id,
+        subject: row.subject,
+        metadata: row.metadata,
+        ip: row.ip,
+        userAgent: row.user_agent,
+        requestId: row.request_id,
+        createdAt: row.created_at,
+      }
+    : null;

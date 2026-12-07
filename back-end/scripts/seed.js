@@ -1,8 +1,8 @@
 import "dotenv/config";
-import mongoose from "mongoose";
 import bcrypt from "bcryptjs";
-import connectDatabase from "../src/config/database.js";
-import User from "../src/models/User.js";
+import connectDatabase, { closeDatabase } from "../src/config/database.js";
+import { runMigrations } from "../src/database/migrate.js";
+import UserRepository from "../src/repositories/UserRepository.js";
 import logger from "../src/config/logger.js";
 
 // Seed: cria APENAS 1 admin + 3 members (nenhum supplier ou outra coisa).
@@ -10,21 +10,20 @@ import logger from "../src/config/logger.js";
 const BCRYPT_ROUNDS = 12;
 
 const upsertUser = async ({ email, password, role, createdByUserId = null }) => {
-  const normalized = String(email).toLowerCase().trim();
-  const existing = await User.findOne({ email: normalized });
+  const existing = await UserRepository.findByEmail(email);
   if (existing) {
-    logger.info(`(skip) ${role} ja existe: ${normalized}`);
+    logger.info(`(skip) ${role} ja existe: ${existing.email}`);
     return existing;
   }
   const passwordHash = await bcrypt.hash(password, BCRYPT_ROUNDS);
-  const user = await User.create({
-    email: normalized,
+  const user = await UserRepository.create({
+    email,
     passwordHash,
     role,
     emailVerified: true, // seed cria contas prontas para uso
     createdByUserId,
   });
-  logger.info(`(criado) ${role}: ${normalized}`);
+  logger.info(`(criado) ${role}: ${user.email}`);
   return user;
 };
 
@@ -44,20 +43,21 @@ const run = async () => {
     .filter(Boolean);
 
   await connectDatabase();
+  await runMigrations();
 
   const admin = await upsertUser({ email: adminEmail, password: adminPassword, role: "admin" });
 
   for (const email of memberEmails) {
-    await upsertUser({ email, password: memberPassword, role: "member", createdByUserId: admin._id });
+    await upsertUser({ email, password: memberPassword, role: "member", createdByUserId: admin.id });
   }
 
   logger.info("Seed concluido.");
-  await mongoose.connection.close();
+  await closeDatabase();
   process.exit(0);
 };
 
 run().catch(async (err) => {
   logger.error({ err: err.message }, "Falha no seed");
-  await mongoose.connection.close().catch(() => {});
+  await closeDatabase().catch(() => {});
   process.exit(1);
 });
