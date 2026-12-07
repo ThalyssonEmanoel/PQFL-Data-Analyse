@@ -1,0 +1,54 @@
+{
+  "name": "pqfl-dashboard-backend",
+  "version": "1.0.0",
+  "description": "Este repositório contém o back-end do PQFL Dashboard. Ele é responsável por coletar, tratar e expor os dados do Plano de Qualificação de Fornecedores de Leite por meio de uma API HTTP consumida pelo front-end. A camada de servidor centraliza a integração com o Coletum, aplica as regras de negócio necessárias, controla o fluxo de atualização e fornece os endpoints usados pelo dashboard. Este projeto não inclui a interface web; ele funciona como a base de dados e serviços da aplicação.",
+  "main": "server.js",
+  "type": "module",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1",
+    "start": "node server.js",
+    "dev": "nodemon server.js",
+    "seed": "node scripts/seed.js",
+    "keys:generate": "node scripts/generate-keys.js",
+    "worker": "node scripts/worker.js",
+    "db:up": "docker compose -f ../docker-compose.yml up -d",
+    "db:down": "docker compose -f ../docker-compose.yml down",
+    "db:migrate": "node scripts/migrate.js",
+    "db:migrate-from-mongo": "node scripts/migrate-mongo-to-postgres.js",
+    "sync": "node scripts/sync-coletum.js",
+    "docs:campos": "node scripts/generate-docs-fields.js"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/ThalyssonEmanoel/PQFL-Data-Analyse/blob/Back-end"
+  },
+  "author": "Thalysson Emanoel C. Vargas",
+  "license": "ISC",
+  "dependencies": {
+    "axios": "^1.16.0",
+    "bcryptjs": "^3.0.3",
+    "bullmq": "^5.77.6",
+    "compression": "^1.8.1",
+    "cookie-parser": "^1.4.7",
+    "cors": "^2.8.6",
+    "dotenv": "^17.4.2",
+    "express": "^5.2.1",
+    "express-rate-limit": "^8.5.2",
+    "helmet": "^8.2.0",
+    "ioredis": "^5.11.0",
+    "jsonwebtoken": "^9.0.3",
+    "nodemailer": "^8.0.9",
+    "pdfkit": "^0.19.1",
+    "pg": "^8.23.1",
+    "pino": "^10.3.1",
+    "pino-http": "^11.0.0",
+    "rate-limit-redis": "^5.0.0",
+    "swagger-jsdoc": "^6.2.8",
+    "swagger-ui-express": "^5.0.1",
+    "zod": "^4.4.3"
+  },
+  "devDependencies": {
+    "mongoose": "^9.13.1",
+    "nodemon": "^3.1.14"
+  }
+}
