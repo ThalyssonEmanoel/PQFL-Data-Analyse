@@ -63,9 +63,10 @@ class CategorizeService {
   }
 
   // Lista calculados paginados; aceita filtros por _id e nome (busca parcial em producerName).
-  async listPaginated({ page = 1, pageSize = 50, id, nome } = {}) {
+  // Por padrao lista so o formulario mais recente de cada produtor (allForms=false).
+  async listPaginated({ page = 1, pageSize = 50, id, nome, allForms = false } = {}) {
     const skip = (page - 1) * pageSize;
-    const filters = { id, nome };
+    const filters = { id, nome, latestOnly: !allForms };
 
     const [items, total] = await Promise.all([
       SupplierCalculatedRepository.findPaginatedByFormId(this.formId, {
@@ -91,8 +92,9 @@ class CategorizeService {
   // Retorna as localizacoes (lat/lng) dos produtores que possuem GPS no formulario,
   // enriquecidas com o grupo/pontuacao vindos do calculado (quando disponivel).
   async listLocations() {
+    // Um ponto por produtor (formulario mais recente), nao um por formulario.
     const [calculated, suppliers] = await Promise.all([
-      SupplierCalculatedRepository.findSummariesByFormId(this.formId),
+      SupplierCalculatedRepository.findSummariesByFormId(this.formId, { latestOnly: true }),
       SupplierRepository.findAllByFormId(this.formId),
     ]);
 
@@ -100,10 +102,14 @@ class CategorizeService {
 
     const data = [];
     for (const supplier of suppliers) {
+      const calc = calcById.get(String(supplier._id));
+      // Formularios antigos de produtores com envio mais recente ficam de fora.
+      // (Sem calculo ainda = base nunca recalculada: mantem o ponto.)
+      if (!calc && calculated.length) continue;
+
       const point = extractLocationPoint(supplier.answer);
       if (!point) continue;
 
-      const calc = calcById.get(String(supplier._id));
       data.push({
         id: String(supplier._id),
         producerId: calc?.producerId ?? null,
@@ -126,8 +132,16 @@ class CategorizeService {
   // `supported` indica se ha mais de um periodo comparavel: somente nesse caso o
   // front-end deve oferecer a opcao de comparacao por periodo.
   async getProducerPeriodHistory(producerId) {
-    const suppliers = await SupplierRepository.findAllByFormId(this.formId);
-    const dataset = buildProducerPeriodDataset(suppliers.map((s) => s.answer ?? {}));
+    // Pontua apenas os envios deste produtor (antes: a base inteira, ~3,5 s).
+    // O dataset agrupa por produtor, entao o resultado e identico.
+    const suppliers = await SupplierRepository.findAllByProducerId(this.formId, producerId);
+    // __metaCreatedAt = data de envio no Coletum, usada para inferir o periodo.
+    const dataset = buildProducerPeriodDataset(
+      suppliers.map((s) => ({
+        ...(s.answer ?? {}),
+        __metaCreatedAt: s.meta_data?.created_at ?? null,
+      })),
+    );
 
     const snapshots = dataset.byProducerId[producerId] ?? [];
 

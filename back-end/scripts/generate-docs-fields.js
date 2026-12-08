@@ -25,7 +25,8 @@ let md = `# Referência — campos oficiais do checklist usados no cálculo
 São **${total} perguntas** do checklist oficial (Manual PQFL / MAPA, IN 76 e 77) que têm um campo Sim/Não no formulário Coletum **26738 — "PQFL - LACMON"**. Cada pergunta vale o mesmo dentro da sua categoria. Veja como elas viram pontuação em [calculo-pontuacao-bpa.md](calculo-pontuacao-bpa.md).
 
 - **Nº**: numeração da pergunta no checklist.
-- **Impr.**: item marcado como *Imprescindível* no Manual MAPA. **Hoje a marcação é só informativa** e não altera a pontuação (ver [pontos de atenção](../pontos-de-atencao.md)).
+- **Impr.**: item marcado como *Imprescindível* no Manual MAPA. Se algum item imprescindível aplicável estiver não conforme, o produtor não pode ficar no G1 (cai para G2) e a categoria entra no PBPA.
+- Respostas vazias ou \"não se aplica\" saem do denominador da categoria; categorias sem nenhum item aplicável têm o peso redistribuído.
 - **Campo no Coletum**: primeira chave procurada no formulário (existe também um alias curto como alternativa).
 
 ## Resumo por categoria

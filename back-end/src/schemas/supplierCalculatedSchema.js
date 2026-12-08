@@ -24,6 +24,11 @@ export const listCalculatedQuerySchema = z.object({
   page_size: z.coerce.number().int().min(1).max(500).default(50),
   _id: optionalUuid,
   nome: optionalTrimmedString,
+  // Por padrao so o formulario mais recente de cada produtor; "true" lista todos.
+  todos_formularios: z
+    .enum(["true", "false"])
+    .optional()
+    .transform((v) => v === "true"),
 });
 
 const requiredTrimmedString = z.preprocess(

@@ -19,6 +19,8 @@ const routes = [
   { path: "/login", name: "login", component: LoginView, meta: { guestOnly: true, layout: "blank" } },
   { path: "/esqueci-senha", name: "forgot-password", component: ForgotPasswordView, meta: { guestOnly: true, layout: "blank" } },
   { path: "/reset-senha", name: "reset-password", component: ResetPasswordView, meta: { public: true, layout: "blank" } },
+  // Alias legado: e-mails enviados antes da correcao apontavam para /reset-password.
+  { path: "/reset-password", redirect: (to) => ({ path: "/reset-senha", query: to.query }) },
   { path: "/email-confirmed", name: "email-confirmed", component: EmailConfirmedView, meta: { public: true, layout: "blank" } },
 
   // --- Autenticadas (layout com sidebar) ---

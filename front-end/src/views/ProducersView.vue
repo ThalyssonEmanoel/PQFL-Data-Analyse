@@ -3,7 +3,7 @@ import { ref, computed, onMounted, watch } from "vue";
 import { useRouter } from "vue-router";
 import suppliersService from "@/services/suppliersService.js";
 import { extractApiError } from "@/services/http.js";
-import { GROUP_ORDER, groupMeta, CPP_LIMIT } from "@/constants/bpa.js";
+import { GROUP_ORDER, groupMeta, BPA_RULES } from "@/constants/bpa.js";
 import { formatNumber, formatScore } from "@/utils/format.js";
 
 import BaseCard from "@/components/ui/BaseCard.vue";
@@ -153,7 +153,7 @@ function openDetail(it) {
                 <th>ID</th>
                 <th>Grupo</th>
                 <th>Pontuação</th>
-                <th>CPP</th>
+                <th>CPP <small v-if="BPA_RULES.pae.cppUnit" class="muted">({{ BPA_RULES.pae.cppUnit }})</small></th>
                 <th>Situação</th>
                 <th></th>
               </tr>
@@ -168,7 +168,7 @@ function openDetail(it) {
                     {{ formatScore(it.totalScore) }}
                   </span>
                 </td>
-                <td class="mono" :class="{ 'cpp-high': it.metrics?.cpp > CPP_LIMIT }">
+                <td class="mono" :class="{ 'cpp-high': it.metrics?.cppAboveLimit }">
                   {{ it.metrics?.cpp != null ? formatNumber(it.metrics.cpp) : "—" }}
                 </td>
                 <td>

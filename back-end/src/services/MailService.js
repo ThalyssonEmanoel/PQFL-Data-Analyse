@@ -46,7 +46,7 @@ class MailService {
 
   // Primeiro acesso (apos cadastro pelo admin): usuario define a senha via fluxo de reset.
   static async sendFirstAccessEmail({ to, token }) {
-    const link = `${frontUrl()}/reset-password?token=${token}&first=1`;
+    const link = `${frontUrl()}/reset-senha?token=${token}&first=1`;
     return MailService.enqueue({
       to,
       subject: "Bem-vindo ao PQFL — defina sua senha",
@@ -77,7 +77,7 @@ class MailService {
 
   // Reset de senha solicitado pelo usuario.
   static async sendPasswordResetEmail({ to, token }) {
-    const link = `${frontUrl()}/reset-password?token=${token}`;
+    const link = `${frontUrl()}/reset-senha?token=${token}`;
     return MailService.enqueue({
       to,
       subject: "Redefinicao de senha — PQFL",

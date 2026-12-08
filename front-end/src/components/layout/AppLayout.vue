@@ -1,10 +1,21 @@
 <script setup>
-import { ref } from "vue";
+import { ref, onMounted } from "vue";
 import AppSidebar from "./AppSidebar.vue";
 import AppHeader from "./AppHeader.vue";
+import { loadBpaRules } from "@/constants/bpa.js";
+import { useToast } from "@/composables/useToast.js";
 
 // Layout autenticado: sidebar fixa + header + area de conteudo (slot).
 const sidebarOpen = ref(false);
+
+// Regras de negocio (categorias, limites, acoes) vem do back-end: carrega uma vez
+// ao entrar na area autenticada. As telas re-renderizam quando chegam.
+const toast = useToast();
+onMounted(() => {
+  loadBpaRules().catch(() => {
+    toast.error("Não foi possível carregar as regras de pontuação. Recarregue a página.");
+  });
+});
 </script>
 
 <template>

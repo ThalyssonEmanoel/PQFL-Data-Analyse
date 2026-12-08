@@ -2,6 +2,18 @@ import ColetumService from "./ColetumService.js";
 import coletumConfig from "../config/coletum.js";
 import SupplierRepository from "../repositories/SupplierRepository.js";
 import SyncStateRepository from "../repositories/SyncStateRepository.js";
+import { maskDocument } from "../utils/pseudonymize.js";
+
+const MASKED_FIELD_RE = /^_?(cpf|rg)\d*$/i;
+
+const maskSupplierDocuments = (supplier) => {
+  if (!supplier?.answer) return supplier;
+  const answer = { ...supplier.answer };
+  for (const key of Object.keys(answer)) {
+    if (MASKED_FIELD_RE.test(key)) answer[key] = maskDocument(answer[key]);
+  }
+  return { ...supplier, answer };
+};
 
 // Converte datas para ISO ou null quando ausentes.
 const toIsoOrNull = (value) => (value ? new Date(value).toISOString() : null);
@@ -131,7 +143,8 @@ class SuppliersService {
       SupplierRepository.countByFormId(this.formId, filters),
     ]);
     return {
-      data: items,
+      // LGPD (minimizacao): rota aberta a "member" — CPF/RG saem mascarados.
+      data: items.map(maskSupplierDocuments),
       pagination: {
         page,
         page_size: pageSize,

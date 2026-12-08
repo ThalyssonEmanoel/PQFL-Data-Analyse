@@ -5,10 +5,17 @@ import {
   DEFAULT_ID_FIELD_HINTS,
   DEFAULT_NAME_FIELD_HINTS,
   DEFAULT_RESIDUE_FIELD_HINTS,
+  GROUP_THRESHOLDS,
+  IMPRESCINDIVEL_MAX_GROUP_WHEN_FAILED,
+  NOT_APPLICABLE_ANSWERS,
   OFFICIAL_FACTOR_FIELDS,
   PAE_ACTIONS,
+  PAE_CPP_LIMIT,
+  PAE_CPP_UNIT,
+  PAE_RESIDUE_RECENT_ANSWERS,
   PBPA_ACTIONS_BY_CATEGORY,
 } from "./constants.js";
+import { pseudonymizeProducerId } from "../../utils/pseudonymize.js";
 
 const POSITIVE_ANSWERS = new Set([
   "sim",
@@ -193,6 +200,23 @@ function normalizeBooleanAnswer(value) {
   return false;
 }
 
+const NOT_APPLICABLE_TOKENS = new Set(NOT_APPLICABLE_ANSWERS.map((a) => normalizeToken(a)));
+const RESIDUE_RECENT_TOKENS = new Set(PAE_RESIDUE_RECENT_ANSWERS.map((a) => normalizeToken(a)));
+
+// Classifica a resposta de uma pergunta S/N/NA do checklist:
+//   "conforme" | "nao_conforme" | "nao_se_aplica"
+// Resposta vazia/nula numa pergunta que existe no formulario = NA (perguntas
+// condicionais que o entrevistador pulou). "Parcialmente" continua nao conforme
+// (o checklist oficial nao tem resposta parcial).
+function classifyChecklistAnswer(value) {
+  if (value === null || value === undefined) return "nao_se_aplica";
+  if (typeof value === "string") {
+    const token = normalizeToken(value);
+    if (!token || NOT_APPLICABLE_TOKENS.has(token)) return "nao_se_aplica";
+  }
+  return normalizeBooleanAnswer(value) ? "conforme" : "nao_conforme";
+}
+
 function getLeafFieldName(fieldPath) {
   const segments = fieldPath.split(".");
   return segments[segments.length - 1] ?? fieldPath;
@@ -263,7 +287,10 @@ function buildFactorDiagnostics(flatPayload, normalizedIndex) {
     // Detalhamento por campo: usado pelo front para listar os itens de cada categoria
     // e indicar quais estao conformes.
     const fieldsDetail = [];
+    const failedImprescindiveis = [];
     let conformingItems = 0;
+    let applicableItems = 0;
+    let notApplicableItems = 0;
     let foundItems = 0;
 
     for (const fieldDef of fields) {
@@ -279,12 +306,23 @@ function buildFactorDiagnostics(flatPayload, normalizedIndex) {
         missingFields.push(fieldDef.label);
       }
 
-      const isConforming = normalizeBooleanAnswer(matchedField?.value);
-      if (isConforming) {
-        conformingItems += 1;
+      // Campo ausente do payload continua contando como nao conforme (formulario
+      // incompleto); campo presente mas sem resposta/NA sai do denominador.
+      const status = found ? classifyChecklistAnswer(matchedField.value) : "nao_conforme";
+      const isConforming = status === "conforme";
+      const notApplicable = status === "nao_se_aplica";
+
+      if (notApplicable) {
+        notApplicableItems += 1;
       } else {
-        failedFields.push(fieldName);
-        failedFieldLabels.push(fieldDef.label);
+        applicableItems += 1;
+        if (isConforming) {
+          conformingItems += 1;
+        } else {
+          failedFields.push(fieldName);
+          failedFieldLabels.push(fieldDef.label);
+          if (fieldDef.imprescindivel) failedImprescindiveis.push(fieldDef.label);
+        }
       }
 
       fieldsDetail.push({
@@ -293,27 +331,35 @@ function buildFactorDiagnostics(flatPayload, normalizedIndex) {
         fieldName,
         imprescindivel: Boolean(fieldDef.imprescindivel),
         found,
+        status,
         conforming: isConforming,
+        notApplicable,
       });
     }
 
-    const conformity = fields.length ? conformingItems / fields.length : 0;
+    // Conformidade = conformes / aplicaveis. Sem itens aplicaveis a categoria
+    // fica sem nota (null) e o peso dela e redistribuido no total.
+    const conformity = applicableItems ? conformingItems / applicableItems : null;
     diagnostics.push({
       key: category.key,
       label: category.label,
-      conformity: round(conformity, 4),
-      gap: round(1 - conformity, 4),
+      conformity: conformity === null ? null : round(conformity, 4),
+      gap: conformity === null ? null : round(1 - conformity, 4),
       checkedFields,
       failedFields,
       failedFieldLabels,
+      failedImprescindiveis,
       definedCount: fields.length,
+      applicableCount: applicableItems,
+      notApplicableCount: notApplicableItems,
       foundCount: foundItems,
       missingFields,
       fields: fieldsDetail,
     });
   }
 
-  diagnostics.sort((a, b) => a.conformity - b.conformity);
+  // Piores primeiro; categorias sem nota (todas NA) vao para o fim.
+  diagnostics.sort((a, b) => (a.conformity ?? 2) - (b.conformity ?? 2));
   return diagnostics;
 }
 
@@ -557,8 +603,11 @@ function getHighestNumericValueByHint(normalizedIndex, hints) {
   return Math.max(...values);
 }
 
-function hasResiduePresence(normalizedIndex, residueHints) {
+// Retorna { detected, answer }: `answer` e a resposta textual que disparou (ou a
+// ultima resposta de tempo encontrada), exibida no front como contexto.
+function detectResidue(normalizedIndex, residueHints) {
   const normalizedHints = residueHints.map((hint) => normalizeToken(hint));
+  let lastTextAnswer = null;
 
   for (const [normalizedKey, entries] of normalizedIndex) {
     if (!normalizedHints.some((hint) => normalizedKey.includes(hint))) {
@@ -568,7 +617,7 @@ function hasResiduePresence(normalizedIndex, residueHints) {
     for (const { value } of entries) {
       if (typeof value === "boolean") {
         if (value) {
-          return true;
+          return { detected: true, answer: null };
         }
         continue;
       }
@@ -576,24 +625,23 @@ function hasResiduePresence(normalizedIndex, residueHints) {
       const numericValue = toNumericValue(value);
       if (numericValue !== null) {
         if (numericValue > 0) {
-          return true;
+          return { detected: true, answer: null };
         }
         continue;
       }
 
-      if (typeof value === "string") {
+      if (typeof value === "string" && value.trim()) {
         const token = normalizeToken(value);
-        if (RESIDUE_POSITIVE_ANSWERS.has(token)) {
-          return true;
-        }
-        if (RESIDUE_NEGATIVE_ANSWERS.has(token)) {
-          continue;
+        lastTextAnswer = value.trim();
+        // Pergunta de tempo ("Menos de 3 meses"...): problema recente dispara.
+        if (RESIDUE_RECENT_TOKENS.has(token) || RESIDUE_POSITIVE_ANSWERS.has(token)) {
+          return { detected: true, answer: value.trim() };
         }
       }
     }
   }
 
-  return false;
+  return { detected: false, answer: lastTextAnswer };
 }
 
 function buildCategoryHintMap(customHints) {
@@ -610,11 +658,11 @@ function buildCategoryHintMap(customHints) {
 }
 
 function classifyProducer(totalScore) {
-  if (totalScore >= 80) {
+  if (totalScore >= GROUP_THRESHOLDS.G1) {
     return "G1";
   }
 
-  if (totalScore >= 50) {
+  if (totalScore >= GROUP_THRESHOLDS.G2) {
     return "G2";
   }
 
@@ -625,7 +673,7 @@ function classifyProducer(totalScore) {
 // (perguntas S/N com campo no Coletum) mapeados nela, normalizando para somar 100.
 // Mantem o calculo consistente mesmo quando o mapeamento de OFFICIAL_FACTOR_FIELDS
 // muda, sem depender dos pesos informativos de BPA_CATEGORIES.
-function buildCategoryWeights() {
+export function buildCategoryWeights() {
   const counts = {};
   let total = 0;
   for (const category of BPA_CATEGORIES) {
@@ -636,7 +684,8 @@ function buildCategoryWeights() {
 
   const weights = {};
   for (const category of BPA_CATEGORIES) {
-    weights[category.key] = total > 0 ? round((counts[category.key] / total) * 100, 2) : category.weight;
+    // Sem arredondar: arredondar aqui fazia 50,00 virar 49,99 (G2 -> G3).
+    weights[category.key] = total > 0 ? (counts[category.key] / total) * 100 : category.weight;
   }
 
   return weights;
@@ -688,6 +737,10 @@ export function mapAndScoreProducer(rawPayload, customOptions = {}) {
   const categoryWeights = buildCategoryWeights();
   let totalScore = 0;
 
+  // Peso das categorias que tem ao menos um item aplicavel. Categorias 100% NA
+  // saem do calculo e o peso delas e redistribuido proporcionalmente.
+  let applicableWeight = 0;
+
   for (const category of BPA_CATEGORIES) {
     const officialDiagnostic = factorDiagnostics.find((item) => item.key === category.key);
     const fallbackValues = scoreBuckets[category.key];
@@ -696,7 +749,8 @@ export function mapAndScoreProducer(rawPayload, customOptions = {}) {
       : 0;
 
     const hasOfficialFields = Boolean(officialDiagnostic?.checkedFields.length);
-    const rawScore = hasOfficialFields ? officialDiagnostic?.conformity ?? 0 : fallbackRawScore;
+    // null = categoria sem itens aplicaveis (todas NA).
+    const rawScore = hasOfficialFields ? officialDiagnostic.conformity : fallbackRawScore;
     const questionCount = hasOfficialFields
       ? officialDiagnostic?.checkedFields.length ?? 0
       : fallbackValues.length;
@@ -705,23 +759,40 @@ export function mapAndScoreProducer(rawPayload, customOptions = {}) {
       : fieldBuckets[category.key];
 
     const weight = categoryWeights[category.key];
-    const weightedScore = rawScore * weight;
+    const applicable = rawScore !== null;
+    const weightedScore = applicable ? rawScore * weight : 0;
 
-    totalScore += weightedScore;
+    if (applicable) {
+      totalScore += weightedScore;
+      applicableWeight += weight;
+    }
 
     categoryScores[category.key] = {
       key: category.key,
       label: category.label,
-      weight,
-      rawScore: round(rawScore, 4),
+      weight: round(weight, 2),
+      rawScore: applicable ? round(rawScore, 4) : null,
       weightedScore: round(weightedScore, 2),
       questionCount,
+      applicableCount: officialDiagnostic?.applicableCount ?? questionCount,
+      notApplicableCount: officialDiagnostic?.notApplicableCount ?? 0,
       matchedFields,
     };
   }
 
-  const finalScore = round(totalScore, 2);
-  const group = classifyProducer(finalScore);
+  // Normaliza para 0-100 considerando apenas o peso aplicavel.
+  const finalScore = applicableWeight > 0 ? round((totalScore / applicableWeight) * 100, 2) : 0;
+
+  // Imprescindiveis nao conformes impedem o G1.
+  const failedImprescindiveis = factorDiagnostics.flatMap((d) =>
+    d.failedImprescindiveis.map((label) => ({ categoryKey: d.key, label })),
+  );
+  const scoreGroup = classifyProducer(finalScore);
+  const cappedByImprescindivel =
+    failedImprescindiveis.length > 0 &&
+    scoreGroup === "G1" &&
+    IMPRESCINDIVEL_MAX_GROUP_WHEN_FAILED !== "G1";
+  const group = cappedByImprescindivel ? IMPRESCINDIVEL_MAX_GROUP_WHEN_FAILED : scoreGroup;
 
   const producerIdValue = getBestIdentityValueByHint(flatPayload, options.idFieldHints, "id");
   const producerNameValue =
@@ -731,44 +802,65 @@ export function mapAndScoreProducer(rawPayload, customOptions = {}) {
   const normalizedProducerId = normalizeProducerId(producerIdValue);
   const normalizedProducerName = normalizeProducerName(producerNameValue);
 
+  // LGPD: o identificador natural do produtor e o CPF. Ele nunca sai daqui em
+  // claro — vira um pseudonimo estavel (HMAC) usado na tela, na URL e nos logs.
   const producerId =
-    normalizedProducerId ??
-    (normalizedProducerName
-      ? `prod-${normalizeToken(normalizedProducerName).slice(0, 24)}`
-      : buildFallbackProducerId(rawPayload));
+    normalizedProducerId
+      ? pseudonymizeProducerId(normalizedProducerId)
+      : normalizedProducerName
+        ? `prod-${normalizeToken(normalizedProducerName).slice(0, 24)}`
+        : buildFallbackProducerId(rawPayload);
   const producerName = normalizedProducerName ?? `Produtor ${producerId}`;
 
   const cpp = getHighestNumericValueByHint(normalizedIndex, options.cppFieldHints);
-  const hasResidue = hasResiduePresence(normalizedIndex, options.residueFieldHints);
+  const residue = detectResidue(normalizedIndex, options.residueFieldHints);
+  const hasResidue = residue.detected;
+  const cppAboveLimit = cpp !== null && cpp > PAE_CPP_LIMIT;
 
   const paeReasons = [];
-  if (cpp !== null && cpp > 300000) {
-    paeReasons.push(`PAE Grupo 1: CPP acima do limite (300.000): ${cpp.toLocaleString("pt-BR")}`);
+  if (cppAboveLimit) {
+    paeReasons.push(
+      `PAE Grupo 1: CPP acima do limite (${PAE_CPP_LIMIT.toLocaleString("pt-BR")} ${PAE_CPP_UNIT}): ${cpp.toLocaleString("pt-BR")} ${PAE_CPP_UNIT}`,
+    );
   }
   if (hasResidue) {
-    paeReasons.push("PAE Grupo 2: Presença de resíduos ou substâncias estranhas detectada");
+    paeReasons.push(
+      residue.answer
+        ? `PAE Grupo 2: Problema recente com resíduos de medicamentos no leite (${residue.answer})`
+        : "PAE Grupo 2: Presença de resíduos ou substâncias estranhas detectada",
+    );
   }
 
   let pbpaCategories = factorDiagnostics
     .filter(
       (diagnostic) =>
-        diagnostic.checkedFields.length > 0 && diagnostic.conformity <= options.lowScoreThreshold,
+        diagnostic.conformity !== null && diagnostic.conformity <= options.lowScoreThreshold,
     )
     .map((diagnostic) => diagnostic.key);
 
   if (!pbpaCategories.length) {
     pbpaCategories = BPA_CATEGORIES.filter((category) => {
       const score = categoryScores[category.key];
-      return score.questionCount > 0 && score.rawScore <= options.lowScoreThreshold;
+      return (
+        score.questionCount > 0 &&
+        score.rawScore !== null &&
+        score.rawScore <= options.lowScoreThreshold
+      );
     }).map((category) => category.key);
   }
+
+  // Categorias com item imprescindivel nao conforme entram sempre no PBPA.
+  pbpaCategories = uniqueStrings([
+    ...pbpaCategories,
+    ...failedImprescindiveis.map((item) => item.categoryKey),
+  ]);
 
   const pbpaActions = uniqueStrings(
     pbpaCategories.flatMap((categoryKey) => PBPA_ACTIONS_BY_CATEGORY[categoryKey] ?? []),
   );
 
   const paeActions = uniqueStrings([
-    ...(cpp !== null && cpp > 300000 ? PAE_ACTIONS.cpp : []),
+    ...(cppAboveLimit ? PAE_ACTIONS.cpp : []),
     ...(hasResidue ? PAE_ACTIONS.residuos : []),
   ]);
 
@@ -795,10 +887,20 @@ export function mapAndScoreProducer(rawPayload, customOptions = {}) {
       pbpaActions,
       paeActions,
       factorDiagnostics,
+      // Imprescindiveis nao conformes e o efeito deles na classificacao.
+      failedImprescindiveis,
+      groupByScore: scoreGroup,
+      cappedByImprescindivel,
     },
     metrics: {
       cpp,
+      cppUnit: PAE_CPP_UNIT,
+      cppLimit: PAE_CPP_LIMIT,
+      cppAboveLimit,
       hasResidue,
+      residueAnswer: residue.answer,
+      // Nenhuma pergunta do checklist respondida: nota 0 nao reflete o produtor.
+      incompleteForm: applicableWeight === 0,
     },
     officialFieldsCoverage,
     unmappedScoredFields,

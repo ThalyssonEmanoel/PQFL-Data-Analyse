@@ -142,6 +142,14 @@ const SuppliersCalculatedPath = {
           schema: { type: "string" },
           example: "Eliane",
         },
+        {
+          name: "todos_formularios",
+          in: "query",
+          required: false,
+          description:
+            "Por padrao a lista traz so o formulario mais recente de cada produtor (conta produtores, nao formularios). `true` lista todos os formularios. Ignorado quando `_id` e informado.",
+          schema: { type: "string", enum: ["true", "false"], default: "false" },
+        },
       ],
       responses: {
         200: {

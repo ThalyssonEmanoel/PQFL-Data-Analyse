@@ -3,10 +3,26 @@ import { containsPattern, toJsonb } from "../database/sql.js";
 import { GROUPS, toSupplierCalculated } from "../models/SupplierCalculated.js";
 import { isUuid } from "../utils/uuid.js";
 
-// Filtros suportados: { id, nome } — nome busca em producer_name (ILIKE).
+// Um produtor pode ter varios formularios (um por periodo de avaliacao). Esta
+// subconsulta seleciona so o envio MAIS RECENTE de cada produtor, para que as
+// telas contem produtores e nao formularios. Usa sempre o parametro $1 (form_id).
+const LATEST_PER_PRODUCER_SQL = `supplier_id IN (
+  SELECT DISTINCT ON (COALESCE(sc2.producer_id, sc2.supplier_id::text)) sc2.supplier_id
+    FROM suppliers_calculated sc2
+    JOIN suppliers s2 ON s2.id = sc2.supplier_id
+   WHERE sc2.form_id = $1
+   ORDER BY COALESCE(sc2.producer_id, sc2.supplier_id::text),
+            s2.meta_created_at DESC NULLS LAST, s2.created_at DESC
+)`;
+
+// Filtros suportados: { id, nome, latestOnly } — nome busca em producer_name (ILIKE);
+// latestOnly mantem so o formulario mais recente de cada produtor (ignorado com id).
 const buildWhere = (formId, filters = {}) => {
   const conditions = ["form_id = $1"];
   const values = [formId];
+  if (filters.latestOnly && !filters.id) {
+    conditions.push(LATEST_PER_PRODUCER_SQL);
+  }
   if (filters.id) {
     values.push(filters.id);
     conditions.push(`supplier_id = $${values.length}`);
@@ -82,14 +98,14 @@ class SupplierCalculatedRepository {
     return toSupplierCalculated(rows[0]);
   }
 
-  // Resumo leve de todos os calculados de um formulario (usado no mapa):
+  // Resumo leve dos calculados de um formulario (usado no mapa):
   // _id, producerId, producerName, group, totalScore e actions.inPAE.
-  static async findSummariesByFormId(formId) {
+  static async findSummariesByFormId(formId, { latestOnly = false } = {}) {
     const { rows } = await query(
       `SELECT supplier_id, producer_id, producer_name, producer_group, total_score,
               COALESCE((actions->>'inPAE')::boolean, false) AS in_pae
        FROM suppliers_calculated
-       WHERE form_id = $1`,
+       WHERE form_id = $1${latestOnly ? ` AND ${LATEST_PER_PRODUCER_SQL}` : ""}`,
       [formId]
     );
     return rows.map((row) => ({

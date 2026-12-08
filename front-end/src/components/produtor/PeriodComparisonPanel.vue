@@ -1,6 +1,6 @@
 <script setup>
 import { ref, computed, watch } from "vue";
-import { BPA_CATEGORIES, groupMeta, CPP_LIMIT } from "@/constants/bpa.js";
+import { BPA_CATEGORIES, groupMeta } from "@/constants/bpa.js";
 import { formatNumber, formatScore, formatPercent } from "@/utils/format.js";
 import GroupBadge from "@/components/ui/GroupBadge.vue";
 
@@ -118,7 +118,7 @@ function signed(value, decimals = 1) {
         <div class="summary__values">
           <span class="mono muted">{{ before?.metrics?.cpp != null ? formatNumber(before.metrics.cpp) : "—" }}</span>
           <span class="arrow">→</span>
-          <span class="mono" :class="{ 'cpp-high': after?.metrics?.cpp > CPP_LIMIT }">
+          <span class="mono" :class="{ 'cpp-high': after?.metrics?.cppAboveLimit }">
             <strong>{{ after?.metrics?.cpp != null ? formatNumber(after.metrics.cpp) : "—" }}</strong>
           </span>
           <span v-if="cppDelta !== null" class="delta" :class="deltaClass(cppDelta, { invert: true })">

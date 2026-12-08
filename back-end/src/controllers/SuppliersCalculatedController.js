@@ -33,6 +33,7 @@ class SuppliersCalculatedController {
         pageSize: query.page_size,
         id: query._id,
         nome: query.nome,
+        allForms: query.todos_formularios,
       });
       return res.status(HttpStatusCodes.OK.code).json(result);
     } catch (error) {

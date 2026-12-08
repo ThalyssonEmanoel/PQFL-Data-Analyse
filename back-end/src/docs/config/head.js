@@ -3,6 +3,7 @@ import SuplliersSchema from "./schemas/suppliersSchema.js";
 import SuppliersCalculatedPath from "../routes/SuppliersCalculatedRoute.js";
 import SuppliersCalculatedSchema from "./schemas/suppliersCalculatedSchema.js";
 import AuthPath from "../routes/AuthRoute.js";
+import BpaRulesPath from "../routes/BpaRulesRoute.js";
 import AuthSchema from "./schemas/authSchema.js";
 
 // Function to define the server URLs depending on the environment
@@ -74,6 +75,7 @@ const getSwaggerOptions = () => {
         },
         ...SuplliersPath,
         ...SuppliersCalculatedPath,
+        ...BpaRulesPath,
       },
       components: {
         securitySchemes: {

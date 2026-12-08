@@ -16,7 +16,13 @@ const SuppliersCalculatedSchema = {
     properties: {
       key: { type: "string" },
       label: { type: "string" },
-      conformity: { type: "number", description: "Conformidade da categoria (0..1)." },
+      conformity: {
+        type: "number",
+        nullable: true,
+        description: "Conformes / aplicaveis (0..1). null quando todos os itens sao NA.",
+      },
+      applicableCount: { type: "integer" },
+      notApplicableCount: { type: "integer" },
       gap: { type: "number" },
       checkedFields: { type: "array", items: { type: "string" } },
       failedFields: { type: "array", items: { type: "string" } },
@@ -53,7 +59,13 @@ const SuppliersCalculatedSchema = {
         description: "Item marcado como TIPO 'I' (Imprescindível) no Manual MAPA.",
       },
       found: { type: "boolean", description: "Campo encontrado no payload do Coletum." },
+      status: {
+        type: "string",
+        enum: ["conforme", "nao_conforme", "nao_se_aplica"],
+        description: "Resposta vazia/nula ou NA ('Opção 3') = nao_se_aplica (sai do denominador).",
+      },
       conforming: { type: "boolean", description: "Resposta conforme (Sim)." },
+      notApplicable: { type: "boolean", description: "Item nao se aplica ao produtor." },
     },
   },
   OfficialFieldsCoverage: {
@@ -80,6 +92,23 @@ const SuppliersCalculatedSchema = {
         type: "array",
         items: { $ref: "#/components/schemas/FactorDiagnostic" },
       },
+      failedImprescindiveis: {
+        type: "array",
+        description: "Itens imprescindiveis aplicaveis e nao conformes.",
+        items: {
+          type: "object",
+          properties: { categoryKey: { type: "string" }, label: { type: "string" } },
+        },
+      },
+      groupByScore: {
+        type: "string",
+        enum: ["G1", "G2", "G3"],
+        description: "Grupo pela pontuacao, antes da regra dos imprescindiveis.",
+      },
+      cappedByImprescindivel: {
+        type: "boolean",
+        description: "true quando o produtor seria G1 mas caiu para G2 por imprescindivel nao conforme.",
+      },
     },
   },
   SupplierCalculated: {
@@ -88,7 +117,12 @@ const SuppliersCalculatedSchema = {
       _id: { type: "string", description: "Mesmo _id do fornecedor em `suppliers`." },
       coletumId: { type: "string" },
       formId: { type: "string" },
-      producerId: { type: "string", nullable: true },
+      producerId: {
+        type: "string",
+        nullable: true,
+        example: "p-3f9a1c0b7e2d4a61",
+        description: "Pseudonimo do produtor (HMAC do CPF). O CPF nunca e exposto.",
+      },
       producerName: { type: "string", nullable: true },
       group: { type: "string", enum: ["G1", "G2", "G3"] },
       totalScore: { type: "number" },
@@ -102,8 +136,21 @@ const SuppliersCalculatedSchema = {
       metrics: {
         type: "object",
         properties: {
-          cpp: { type: "number", nullable: true },
+          cpp: {
+            type: "number",
+            nullable: true,
+            description: "CPP da ultima analise, na unidade de `cppUnit` (mil UFC/mL).",
+          },
+          cppUnit: { type: "string", example: "mil UFC/mL" },
+          cppLimit: { type: "number", example: 300 },
+          cppAboveLimit: { type: "boolean" },
           hasResidue: { type: "boolean" },
+          residueAnswer: {
+            type: "string",
+            nullable: true,
+            example: "Menos de 3 meses",
+            description: "Resposta a 'ultima vez com problema de residuos'.",
+          },
         },
       },
       officialFieldsCoverage: {
@@ -133,8 +180,21 @@ const SuppliersCalculatedSchema = {
       metrics: {
         type: "object",
         properties: {
-          cpp: { type: "number", nullable: true },
+          cpp: {
+            type: "number",
+            nullable: true,
+            description: "CPP da ultima analise, na unidade de `cppUnit` (mil UFC/mL).",
+          },
+          cppUnit: { type: "string", example: "mil UFC/mL" },
+          cppLimit: { type: "number", example: 300 },
+          cppAboveLimit: { type: "boolean" },
           hasResidue: { type: "boolean" },
+          residueAnswer: {
+            type: "string",
+            nullable: true,
+            example: "Menos de 3 meses",
+            description: "Resposta a 'ultima vez com problema de residuos'.",
+          },
         },
       },
       actions: { $ref: "#/components/schemas/CalculatedActions" },

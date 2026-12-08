@@ -178,11 +178,70 @@ export const DEFAULT_CATEGORY_FIELD_HINTS = {
   ],
 };
 
+// Somente o campo numerico da ultima analise. O hint generico "cpp" foi removido
+// porque casava tambem com a pergunta de texto "qual a ultima vez ... cpp_ccs ...".
 export const DEFAULT_CPP_FIELD_HINTS = [
-  "cpp",
   "cppultimaanalise",
   "contagempadrao",
 ];
+
+// ---------------------------------------------------------------------------
+// Regras do PAE (Plano de Acao Emergencial).
+//
+// CPP: o campo `_cpp_ultima_analise` do Coletum vem em MILHARES de UFC/mL
+// (valores observados: 0 a 9.999; ex.: 1455 = 1.455.000 UFC/mL). O limite da
+// IN 76 e 300.000 UFC/mL, ou seja, 300 na unidade do formulario.
+// >>> PENDENTE: confirmar a unidade com a area tecnica. Se o campo passar a vir
+//     em UFC/mL, basta ajustar PAE_CPP_LIMIT / PAE_CPP_UNIT (ou as variaveis de
+//     ambiente de mesmo nome) — nenhuma outra mudanca e necessaria.
+//
+// Residuos: o formulario nao traz resultado laboratorial; traz a pergunta
+// "Qual a ultima vez em que houve problemas com residuos de medicamentos no
+// leite?", com respostas de tempo. Dispara PAE quando o problema e recente
+// (respostas listadas em PAE_RESIDUE_RECENT_ANSWERS, comparadas normalizadas).
+// ---------------------------------------------------------------------------
+const envNumber = (name, fallback) => {
+  const parsed = Number(process.env[name]);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+};
+
+export const PAE_CPP_LIMIT = envNumber("PAE_CPP_LIMIT", 300);
+export const PAE_CPP_UNIT = process.env.PAE_CPP_UNIT || "mil UFC/mL";
+
+export const PAE_RESIDUE_RECENT_ANSWERS = (
+  process.env.PAE_RESIDUE_RECENT_ANSWERS || "Menos de 3 meses;Menos de 6 meses"
+)
+  .split(";")
+  .map((s) => s.trim())
+  .filter(Boolean);
+
+// Respostas que significam "nao se aplica" no checklist S/N/NA. No Coletum a
+// opcao NA aparece como resposta vazia/nula (perguntas condicionais, ex.: 1.2 e
+// 11.2) ou com o rotulo padrao "Opção 3" (ex.: 9.11). Essas respostas saem do
+// denominador da categoria em vez de contarem como nao conforme.
+export const NOT_APPLICABLE_ANSWERS = [
+  "naoseaplica",
+  "nao se aplica",
+  "na",
+  "n/a",
+  "nsa",
+  "opcao 3",
+];
+
+// Limites de classificacao por pontuacao total (0-100):
+//   G1 >= 80 | G2 >= 50 | G3 < 50
+export const GROUP_THRESHOLDS = { G1: 80, G2: 50 };
+
+// Acoes preventivas extras do grupo G1 (catalogo de acoes por grupo).
+export const G1_EXTRA_ACTIONS = [
+  "Manter plano preventivo com monitoramento mensal de indicadores de qualidade.",
+  "Consolidar evidências de boas práticas para evitar regressão de classificação.",
+];
+
+// Itens imprescindiveis (TIPO "I" do Manual MAPA): se algum item imprescindivel
+// aplicavel estiver nao conforme, o produtor nao pode ficar no G1 (e rebaixado
+// para G2) e a categoria do item entra obrigatoriamente no PBPA.
+export const IMPRESCINDIVEL_MAX_GROUP_WHEN_FAILED = "G2";
 
 export const DEFAULT_RESIDUE_FIELD_HINTS = [
   "presencaresiduo",

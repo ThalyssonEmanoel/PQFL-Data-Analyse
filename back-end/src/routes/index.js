@@ -4,6 +4,7 @@ import getSwaggerOptions from "../docs/config/head.js";
 import auth from "./AuthRoute.js";
 import suppliers from "./SuppliersRoute.js";
 import suppliersCalculated from "./SuppliersCalculatedRoute.js";
+import bpaRules from "./BpaRulesRoute.js";
 
 // Registra a documentacao Swagger e monta os roteadores principais.
 // Parsers, seguranca, 404 e errorHandler ficam centralizados em app.js.
@@ -15,7 +16,7 @@ const routes = (app) => {
     app.get("/", (_req, res) => res.redirect("/docs"));
 
     // Roteadores da aplicacao.
-    app.use(auth, suppliers, suppliersCalculated);
+    app.use(auth, suppliers, suppliersCalculated, bpaRules);
 };
 
 export default routes;

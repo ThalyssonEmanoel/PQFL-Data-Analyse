@@ -66,6 +66,20 @@ class SupplierRepository {
     return rows.map(toSupplier);
   }
 
+  // Envios brutos de UM produtor (via producer_id ja calculado), na mesma ordem
+  // de findAllByFormId — usado pelo historico de periodos para nao pontuar a
+  // base inteira a cada chamada.
+  static async findAllByProducerId(formId, producerId) {
+    const { rows } = await query(
+      `SELECT s.* FROM suppliers s
+         JOIN suppliers_calculated sc ON sc.supplier_id = s.id
+        WHERE s.form_id = $1 AND sc.producer_id = $2
+        ORDER BY s.created_at, s.id`,
+      [formId, producerId]
+    );
+    return rows.map(toSupplier);
+  }
+
   // Busca um fornecedor bruto pelo id.
   static async findById(id) {
     if (!isUuid(id)) return null;

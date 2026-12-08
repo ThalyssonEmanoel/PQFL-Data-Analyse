@@ -35,12 +35,23 @@ async function runCalculate() {
   }
 }
 
+// Descreve o resultado de uma sincronizacao (o back-end recalcula sozinho quando
+// importou algo e devolve `calculation`).
+function describeSync(res) {
+  const sync = res?.sync ?? {};
+  const calc = res?.calculation;
+  const base = `importados: ${sync.imported ?? 0} · total no banco: ${sync.totalInDatabase ?? "—"}`;
+  return calc
+    ? `${base} · pontuações recalculadas (${calc.processed ?? 0}) · G1: ${calc.groups?.G1 ?? 0} · G2: ${calc.groups?.G2 ?? 0} · G3: ${calc.groups?.G3 ?? 0} · PAE: ${calc.inPAECount ?? 0}`
+    : `${base} · nada novo, pontuações mantidas`;
+}
+
 async function runPullAll() {
   busy.value.pullAll = true;
   try {
     const res = await suppliersService.pullAll();
     toast.success(res?.message || "Sincronização completa concluída.");
-    logOp("Sincronização completa (Coletum)", JSON.stringify(res?.sync ?? {}));
+    logOp("Sincronização completa (Coletum)", describeSync(res));
   } catch (e) {
     toast.error(extractApiError(e).message);
   } finally {
@@ -53,7 +64,7 @@ async function runPullPartial() {
   try {
     const res = await suppliersService.pullPartial();
     toast.success(res?.message || "Sincronização incremental concluída.");
-    logOp("Sincronização incremental (Coletum)", JSON.stringify(res?.sync ?? {}));
+    logOp("Sincronização incremental (Coletum)", describeSync(res));
   } catch (e) {
     toast.error(extractApiError(e).message);
   } finally {
@@ -94,7 +105,8 @@ async function registerUser() {
       <BaseCard title="Pontuações" subtitle="Recalcula e persiste a classificação de todos os fornecedores">
         <p class="muted txt">
           Reprocessa todos os fornecedores do banco aplicando as regras BPA, define grupo (G1/G2/G3)
-          e gera os planos PAE/PBPA. Use após uma sincronização.
+          e gera os planos PAE/PBPA. A sincronização já recalcula sozinha; use este botão quando as
+          regras de pontuação mudarem.
         </p>
         <BaseButton :loading="busy.calculate" @click="runCalculate">Recalcular pontuações</BaseButton>
       </BaseCard>
@@ -103,7 +115,8 @@ async function registerUser() {
       <BaseCard title="Sincronização com o Coletum" subtitle="Importa as respostas do formulário de origem">
         <p class="muted txt">
           <strong>Completa</strong>: importa todos os registros. <strong>Incremental</strong>: importa
-          apenas o que mudou desde a última sincronização (mais rápida).
+          apenas o que mudou desde a última sincronização (mais rápida). Quando algo novo é importado,
+          as pontuações são recalculadas automaticamente.
         </p>
         <div class="flex gap-sm wrap">
           <BaseButton :loading="busy.pullPartial" @click="runPullPartial">Incremental (delta)</BaseButton>

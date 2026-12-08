@@ -1,5 +1,6 @@
 import {
   BPA_CATEGORIES,
+  G1_EXTRA_ACTIONS,
   PAE_ACTIONS,
   PBPA_ACTIONS_BY_CATEGORY,
 } from "./constants.js";
@@ -193,12 +194,27 @@ function inferMonthYear(flatPayload) {
   return null;
 }
 
+// Campos de data que NAO indicam quando o formulario foi aplicado.
+const NON_SUBMISSION_DATE_RE = /nascimento|expedicao|validade|vencimento/;
+
 function inferRecordedAt(flatPayload) {
+  // Data de envio do Coletum (meta_data.created_at), injetada pelo CategorizeService:
+  // e a fonte confiavel do periodo da avaliacao.
+  const submitted = parseDateValue(flatPayload.__metaCreatedAt);
+  if (submitted) {
+    return submitted.toISOString();
+  }
+
   const candidates = [];
 
   for (const [fieldName, value] of Object.entries(flatPayload)) {
     const normalizedField = normalizeFieldName(fieldName);
     if (!DATE_FIELD_HINTS.some((hint) => normalizedField.includes(hint))) {
+      continue;
+    }
+    // Antes, "data_de_nascimento" casava com o hint "data" e todos os envios de
+    // um produtor caiam no mesmo "periodo" (mes do aniversario).
+    if (NON_SUBMISSION_DATE_RE.test(normalizedField)) {
       continue;
     }
 
@@ -285,11 +301,12 @@ function inferLikelyActions(before, after, categoryDeltas) {
 
   if (before.metrics.cpp !== null && after.metrics.cpp !== null) {
     const cppDelta = after.metrics.cpp - before.metrics.cpp;
-    if (cppDelta <= -10000) {
+    // CPP em milhares de UFC/mL (ver PAE_CPP_UNIT): 50 = 50.000 UFC/mL.
+    if (cppDelta <= -50) {
       inferred.push(
         "Redução relevante de CPP sugere melhoria de rotina de ordenha, higiene e controle sanitário.",
       );
-    } else if (cppDelta >= 10000) {
+    } else if (cppDelta >= 50) {
       inferred.push(
         "Aumento de CPP indica necessidade de retomar controles de ordenha, mastite e refrigeração.",
       );
@@ -471,8 +488,8 @@ export function buildComparisonRows(dataset, beforePeriodKey, afterPeriodKey) {
     const producerName = after?.producerName ?? before?.producerName ?? `Produtor ${producerId}`;
 
     const categoryDeltas = BPA_CATEGORIES.map((category) => {
-      const beforeScore = before ? before.categoryScores[category.key].rawScore : 0;
-      const afterScore = after ? after.categoryScores[category.key].rawScore : 0;
+      const beforeScore = before ? before.categoryScores[category.key].rawScore ?? 0 : 0;
+      const afterScore = after ? after.categoryScores[category.key].rawScore ?? 0 : 0;
 
       return {
         key: category.key,
@@ -531,8 +548,7 @@ export function buildGroupActionCatalog(group, producersInPeriod) {
   }
 
   if (group === "G1") {
-    actions.add("Manter plano preventivo com monitoramento mensal de indicadores de qualidade.");
-    actions.add("Consolidar evidências de boas práticas para evitar regressão de classificação.");
+    G1_EXTRA_ACTIONS.forEach((action) => actions.add(action));
   }
 
   return Array.from(actions).sort((a, b) => a.localeCompare(b, "pt-BR", { sensitivity: "base" }));

@@ -20,7 +20,7 @@ function open(id) {
     <EmptyState
       v-if="!items.length"
       title="Nenhum produtor em PAE"
-      message="Nenhum fornecedor disparou Plano de Ação Emergencial (CPP acima do limite ou presença de resíduos)."
+      message="Nenhum fornecedor disparou Plano de Ação Emergencial (CPP acima do limite ou problema recente com resíduos)."
     />
 
     <ul v-else class="pae-list">
