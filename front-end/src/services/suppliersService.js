@@ -49,9 +49,13 @@ const suppliersService = {
     return data;
   },
 
-  // GET /suppliers/:id/pdf — baixa o PDF do formulario de um produtor (blob).
-  async downloadFormPdf(id) {
-    const res = await http.get(`/suppliers/${id}/pdf`, { responseType: "blob" });
+  // GET /suppliers/:id/pdf — baixa o relatorio de um produtor em PDF (blob).
+  // `sections`: chaves de PRODUCER_REPORT_SECTIONS; sem elas o back-end gera todas.
+  // As datas saem no fuso do navegador (o mesmo do PDF da Visao Geral).
+  async downloadFormPdf(id, sections) {
+    const params = { fuso_horario: Intl.DateTimeFormat().resolvedOptions().timeZone };
+    if (sections?.length) params.secoes = sections.join(",");
+    const res = await http.get(`/suppliers/${id}/pdf`, { params, responseType: "blob" });
     return res; // res.data = Blob; res.headers['content-disposition'] tem o filename
   },
 

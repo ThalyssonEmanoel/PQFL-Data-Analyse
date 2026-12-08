@@ -3,9 +3,9 @@ import { ref, computed, onMounted } from "vue";
 import suppliersService from "@/services/suppliersService.js";
 import { extractApiError } from "@/services/http.js";
 import { buildDashboardStats, extractPaeList } from "@/utils/aggregations.js";
-import { groupMeta, buildGroupActionCatalog } from "@/constants/bpa.js";
+import { groupMeta, buildGroupActionCatalog, BPA_RULES, formatCpp, GROUP_ORDER } from "@/constants/bpa.js";
+import { DASHBOARD_SECTIONS } from "@/constants/reportSections.js";
 import { formatNumber, formatScore, formatDateTime } from "@/utils/format.js";
-import { exportElementToPdf } from "@/utils/exportPdf.js";
 import { useAuthStore } from "@/stores/auth.js";
 import { useToast } from "@/composables/useToast.js";
 
@@ -13,6 +13,7 @@ import BaseCard from "@/components/ui/BaseCard.vue";
 import BaseButton from "@/components/ui/BaseButton.vue";
 import BaseSpinner from "@/components/ui/BaseSpinner.vue";
 import EmptyState from "@/components/ui/EmptyState.vue";
+import ExportDialog from "@/components/ui/ExportDialog.vue";
 import SummaryCard from "@/components/dashboard/SummaryCard.vue";
 import PaeAlertPanel from "@/components/dashboard/PaeAlertPanel.vue";
 import ProducersMap from "@/components/dashboard/ProducersMap.vue";
@@ -108,17 +109,22 @@ async function loadLastDataUpdate() {
   }
 }
 
-// Carrega as localizacoes dos produtores (lat/lng) para o mapa.
-async function loadMapPoints() {
-  mapLoading.value = true;
-  try {
-    const res = await suppliersService.getLocations();
-    mapPoints.value = res.data || [];
-  } catch {
-    mapPoints.value = []; // mapa vazio nao deve quebrar o dashboard
-  } finally {
-    mapLoading.value = false;
-  }
+// Carrega as localizacoes dos produtores (lat/lng) para o mapa. A promessa fica
+// guardada para a exportacao esperar o mapa se ele ainda estiver carregando.
+let mapRequest = null;
+function loadMapPoints() {
+  mapRequest = (async () => {
+    mapLoading.value = true;
+    try {
+      const res = await suppliersService.getLocations();
+      mapPoints.value = res.data || [];
+    } catch {
+      mapPoints.value = []; // mapa vazio nao deve quebrar o dashboard
+    } finally {
+      mapLoading.value = false;
+    }
+  })();
+  return mapRequest;
 }
 
 async function recalculate() {
@@ -140,22 +146,75 @@ const lastLabel = computed(() => {
   return new Date(lastCalculatedAt.value).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" });
 });
 
-// --- Exportacao de graficos em PDF ---------------------------------------
-const distRef = ref(null); // container do donut + legenda
-const catBarRef = ref(null); // container do grafico de barras por categoria
-const exportingKey = ref("");
+// --- Exportacao em PDF ------------------------------------------------------
+// O PDF e vetorial (texto selecionavel, graficos nitidos) e gerado no navegador
+// com os dados ja carregados nesta tela. O gerador (jsPDF) so e baixado no
+// primeiro clique em exportar.
+const exportOpen = ref(false);
+const exportingKey = ref(""); // "dialog" | "dist" | "catbar"
+const exportSections = ref(DASHBOARD_SECTIONS.map((s) => s.key));
+const exportGroups = ref([...GROUP_ORDER]); // grupos do grafico de pizza a detalhar
+const exportIncludeNames = ref(true);
 
-async function downloadChart(el, { title, filename, key }) {
-  if (!el) return;
+const allGroupsSelected = computed(() => GROUP_ORDER.every((g) => exportGroups.value.includes(g)));
+
+function toggleExportGroup(group) {
+  exportGroups.value = exportGroups.value.includes(group)
+    ? exportGroups.value.filter((g) => g !== group)
+    : GROUP_ORDER.filter((g) => g === group || exportGroups.value.includes(g));
+}
+
+function toggleAllExportGroups() {
+  exportGroups.value = allGroupsSelected.value ? [] : [...GROUP_ORDER];
+}
+
+async function runExport({ sections, groups = [], includeNames = true, key }) {
   exportingKey.value = key;
   try {
-    await exportElementToPdf(el, { title, filename });
+    if (sections.includes("map") && mapRequest) await mapRequest;
+    const { generateDashboardReport } = await import("@/utils/pdf/dashboardReport.js");
+    await generateDashboardReport({
+      sections,
+      groups,
+      includeNames,
+      data: {
+        items: items.value,
+        stats: stats.value,
+        paeList: paeList.value,
+        mapPoints: mapPoints.value,
+        lastDataUpdate: lastDataUpdate.value,
+        lastCalculatedAt: lastCalculatedAt.value || null,
+      },
+    });
     toast.success("PDF gerado com sucesso.");
-  } catch {
-    toast.error("Não foi possível gerar o PDF do gráfico.");
+    return true;
+  } catch (e) {
+    console.error(e);
+    toast.error("Não foi possível gerar o PDF.");
+    return false;
   } finally {
     exportingKey.value = "";
   }
+}
+
+async function confirmExport() {
+  const ok = await runExport({
+    sections: exportSections.value,
+    groups: exportGroups.value,
+    includeNames: exportIncludeNames.value,
+    key: "dialog",
+  });
+  if (ok) exportOpen.value = false;
+}
+
+// Atalhos dos cards: mesmo PDF, so com aquele grafico. No grafico de pizza, o
+// grupo aberto na tela (se houver) sai expandido.
+function exportDistribution() {
+  runExport({ sections: ["distribution"], groups: selectedGroup.value ? [selectedGroup.value] : [], key: "dist" });
+}
+
+function exportCategories() {
+  runExport({ sections: ["categories"], key: "catbar" });
 }
 
 // Carrega os indicadores automaticamente ao entrar na tela (sem exigir clique em "Atualizar").
@@ -171,6 +230,14 @@ onMounted(load);
       </div>
       <div class="flex gap-sm">
         <BaseButton variant="ghost" @click="load">Atualizar</BaseButton>
+        <BaseButton
+          variant="ghost"
+          :disabled="loading || !!error || !stats.total"
+          :loading="exportingKey === 'dialog'"
+          @click="exportOpen = true"
+        >
+          Exportar PDF
+        </BaseButton>
         <BaseButton v-if="auth.isAdmin" :loading="recalculating" @click="recalculate">
           Recalcular pontuações
         </BaseButton>
@@ -213,7 +280,7 @@ onMounted(load);
 
       <!-- KPIs -->
       <div class="grid grid-cards">
-        <SummaryCard label="Produtores avaliados" :value="formatNumber(stats.total)" icon="users" hint="Total no banco calculado" />
+        <SummaryCard label="Produtores avaliados" :value="formatNumber(stats.total)" icon="users" hint="Último formulário de cada produtor" />
         <SummaryCard
           label="Pontuação média"
           :value="formatScore(stats.averageScore)"
@@ -262,12 +329,14 @@ onMounted(load);
             <BaseButton
               variant="ghost"
               :loading="exportingKey === 'dist'"
-              @click="downloadChart(distRef, { title: 'Distribuição por grupo', filename: 'distribuicao-por-grupo.pdf', key: 'dist' })"
+              :disabled="!!exportingKey"
+              :title="selectedGroup ? `Gráfico com o detalhe do ${selectedGroup}` : 'Gráfico de distribuição por grupo'"
+              @click="exportDistribution"
             >
               Baixar PDF
             </BaseButton>
           </template>
-          <div class="dist" ref="distRef">
+          <div class="dist">
             <DonutChart
               :segments="donutSegments"
               :center-value="formatNumber(stats.total)"
@@ -342,26 +411,25 @@ onMounted(load);
           </div>
         </BaseCard>
 
-        <BaseCard title="Conformidade média por categoria BPA" subtitle="Média do rawScore (%) entre todos os produtores">
+        <BaseCard title="Conformidade média por categoria BPA" subtitle="Média da conformidade (%) entre os produtores — categorias que não se aplicam ficam de fora">
           <template #actions>
             <BaseButton
               variant="ghost"
               :loading="exportingKey === 'catbar'"
-              @click="downloadChart(catBarRef, { title: 'Conformidade média por categoria BPA', filename: 'conformidade-media-por-categoria.pdf', key: 'catbar' })"
+              :disabled="!!exportingKey"
+              @click="exportCategories"
             >
               Baixar PDF
             </BaseButton>
           </template>
-          <div ref="catBarRef">
-            <BarChart :items="categoryBars" :max="100" />
-          </div>
+          <BarChart :items="categoryBars" :max="100" />
         </BaseCard>
       </div>
 
       <!-- PAE -->
       <BaseCard
         title="Produtores em PAE (Plano de Ação Emergencial)"
-        :subtitle="`${paeList.length} produtor(es) — CPP acima de 300.000 ou presença de resíduos`"
+        :subtitle="`${paeList.length} produtor(es) — CPP acima de ${formatCpp(BPA_RULES.pae.cppLimit)} ou problema recente com resíduos`"
       >
         <template #actions>
           <span class="pill" style="background: rgba(239,68,68,0.12); color:#ef4444">{{ paeList.length }} alertas</span>
@@ -369,6 +437,70 @@ onMounted(load);
         <PaeAlertPanel :items="paeList" />
       </BaseCard>
     </template>
+
+    <!-- Exportacao em PDF: o usuario escolhe o que entra no arquivo -->
+    <ExportDialog
+      v-model="exportOpen"
+      v-model:selected="exportSections"
+      title="Exportar Visão Geral em PDF"
+      subtitle="Escolha o que deve entrar no arquivo."
+      :options="DASHBOARD_SECTIONS"
+      :loading="exportingKey === 'dialog'"
+      @confirm="confirmExport"
+    >
+      <template #extra-distribution>
+        <div class="export-groups">
+          <span class="export-groups__label">Expandir o gráfico para os grupos:</span>
+          <div class="export-groups__chips" role="group" aria-label="Grupos do gráfico de pizza">
+            <button
+              v-for="g in GROUP_ORDER"
+              :key="g"
+              type="button"
+              class="chip"
+              :class="{ 'chip--on': exportGroups.includes(g) }"
+              :style="exportGroups.includes(g) ? { borderColor: groupMeta(g).color, background: groupMeta(g).soft } : null"
+              :aria-pressed="exportGroups.includes(g)"
+              @click="toggleExportGroup(g)"
+            >
+              <span class="chip__dot" :style="{ background: groupMeta(g).color }"></span>
+              {{ g }}
+            </button>
+            <button
+              type="button"
+              class="chip"
+              :class="{ 'chip--on': allGroupsSelected }"
+              :aria-pressed="allGroupsSelected"
+              @click="toggleAllExportGroups"
+            >
+              Todos
+            </button>
+          </div>
+          <small class="export-groups__hint">
+            {{
+              exportGroups.length
+                ? "Cada grupo marcado ganha o gráfico com o grupo destacado, os números do grupo e todas as ações padrão (o mesmo que aparece ao clicar no grupo)."
+                : "Nenhum grupo marcado: o PDF traz só o gráfico geral."
+            }}
+          </small>
+        </div>
+      </template>
+
+      <template #extra-pae>
+        <label class="export-names">
+          <input v-model="exportIncludeNames" type="checkbox" />
+          <span>
+            Incluir os nomes dos produtores
+            <small>Desmarcado, a lista usa o ID pseudonimizado de cada produtor (LGPD).</small>
+          </span>
+        </label>
+      </template>
+
+      <template #notice>
+        <p v-if="exportSections.includes('pae') && exportIncludeNames" class="export-notice">
+          O arquivo terá nomes de produtores: compartilhe só com quem precisa (LGPD).
+        </p>
+      </template>
+    </ExportDialog>
   </div>
 </template>
 
@@ -577,5 +709,81 @@ onMounted(load);
 }
 .catalog__extra {
   margin-top: 14px;
+}
+
+/* Dialogo de exportacao */
+.export-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.export-groups__label {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--c-text);
+}
+.export-groups__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.export-groups__hint {
+  font-size: 0.76rem;
+  color: var(--c-text-soft);
+  line-height: 1.4;
+}
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 12px;
+  border: 1px solid var(--c-border);
+  border-radius: 999px;
+  background: var(--c-surface);
+  color: var(--c-text);
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+.chip:hover {
+  border-color: var(--c-text-muted);
+}
+.chip--on {
+  border-color: var(--c-primary);
+  background: var(--c-primary-soft);
+}
+.chip__dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+}
+.export-names {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  font-size: 0.84rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.export-names input {
+  margin-top: 2px;
+  accent-color: var(--c-primary);
+}
+.export-names small {
+  display: block;
+  margin-top: 2px;
+  font-weight: 400;
+  font-size: 0.76rem;
+  color: var(--c-text-soft);
+}
+.export-notice {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid #fde68a;
+  border-radius: 10px;
+  background: #fffbeb;
+  color: #92400e;
+  font-size: 0.8rem;
 }
 </style>

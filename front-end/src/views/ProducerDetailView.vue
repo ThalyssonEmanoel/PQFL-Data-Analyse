@@ -3,9 +3,10 @@ import { ref, computed, onMounted } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import suppliersService from "@/services/suppliersService.js";
 import { extractApiError } from "@/services/http.js";
-import { BPA_CATEGORIES, groupMeta, CPP_LIMIT, CATEGORY_NUMBER } from "@/constants/bpa.js";
-import { formatNumber, formatScore, formatPercent, formatDateTime } from "@/utils/format.js";
+import { BPA_CATEGORIES, BPA_RULES, groupMeta, CATEGORY_NUMBER, formatCpp } from "@/constants/bpa.js";
+import { formatScore, formatPercent, formatDateTime } from "@/utils/format.js";
 import { exportElementToPdf, safeFileName } from "@/utils/exportPdf.js";
+import { PRODUCER_REPORT_SECTIONS } from "@/constants/reportSections.js";
 import { useToast } from "@/composables/useToast.js";
 
 import BaseCard from "@/components/ui/BaseCard.vue";
@@ -13,6 +14,7 @@ import BaseButton from "@/components/ui/BaseButton.vue";
 import BaseSpinner from "@/components/ui/BaseSpinner.vue";
 import BaseModal from "@/components/ui/BaseModal.vue";
 import EmptyState from "@/components/ui/EmptyState.vue";
+import ExportDialog from "@/components/ui/ExportDialog.vue";
 import GroupBadge from "@/components/ui/GroupBadge.vue";
 import ScoreGauge from "@/components/charts/ScoreGauge.vue";
 import BarChart from "@/components/charts/BarChart.vue";
@@ -72,34 +74,48 @@ const categories = computed(() => {
       index: i + 1,
       roman: CATEGORY_NUMBER[cat.key]?.roman || String(i + 1),
       label: cat.label,
-      weight: cat.weight,
-      rawScore: cs.rawScore ?? 0,
+      // Peso efetivo gravado no calculo (fallback: peso atual das regras).
+      weight: cs.weight ?? cat.weight,
+      // null = todos os itens da categoria "nao se aplicam" a este produtor.
+      rawScore: cs.rawScore === undefined ? 0 : cs.rawScore,
       weightedScore: cs.weightedScore ?? 0,
       questionCount: cs.questionCount ?? 0,
+      applicableCount: cs.applicableCount ?? cs.questionCount ?? 0,
+      notApplicableCount: cs.notApplicableCount ?? 0,
     };
   });
 });
 
 const categoryBars = computed(() =>
-  categories.value.map((c) => ({
-    label: c.label,
-    value: c.rawScore * 100,
-    display: (c.rawScore * 100).toFixed(0),
-    suffix: "%",
-    color: c.rawScore >= 0.8 ? "#16a34a" : c.rawScore >= 0.5 ? "#f59e0b" : "#ef4444",
-  }))
+  categories.value.map((c) =>
+    c.rawScore === null
+      ? { label: c.label, value: 0, display: "N/A", suffix: "", color: "#94a3b8" }
+      : {
+          label: c.label,
+          value: c.rawScore * 100,
+          display: (c.rawScore * 100).toFixed(0),
+          suffix: "%",
+          color: c.rawScore >= 0.8 ? "#16a34a" : c.rawScore >= 0.5 ? "#f59e0b" : "#ef4444",
+        }
+  )
 );
 
 const actions = computed(() => producer.value?.actions || {});
 const metrics = computed(() => producer.value?.metrics || {});
-const cppHigh = computed(() => metrics.value.cpp != null && metrics.value.cpp > CPP_LIMIT);
+// Limite/unidade gravados no proprio calculo; fallback para as regras atuais.
+const cppLimit = computed(() => metrics.value.cppLimit ?? BPA_RULES.pae.cppLimit);
+const cppUnit = computed(() => metrics.value.cppUnit ?? BPA_RULES.pae.cppUnit);
+const cppHigh = computed(() =>
+  metrics.value.cppAboveLimit ??
+  (metrics.value.cpp != null && cppLimit.value != null && metrics.value.cpp > cppLimit.value)
+);
 
 // Diagnostico oficial: categorias com falhas, ordenadas por conformidade (pior primeiro).
 const diagnostics = computed(() =>
   (actions.value.factorDiagnostics || [])
     .slice()
     .map((d) => ({ ...d, roman: CATEGORY_NUMBER[d.key]?.roman || "" }))
-    .sort((a, b) => a.conformity - b.conformity)
+    .sort((a, b) => (a.conformity ?? 2) - (b.conformity ?? 2))
 );
 
 // Lookup key -> diagnostico (para abrir os campos de uma categoria no modal).
@@ -123,6 +139,16 @@ const selectedFields = computed(() => selectedDiagnostic.value?.fields || []);
 const selectedConformingCount = computed(
   () => selectedFields.value.filter((f) => f.conforming).length
 );
+const selectedApplicableCount = computed(
+  () => selectedFields.value.filter((f) => !f.notApplicable).length
+);
+
+// Rotulo/icone de cada campo: conforme, nao conforme ou nao se aplica.
+function fieldStatus(f) {
+  if (f.notApplicable) return { key: "na", icon: "–", label: "Não se aplica" };
+  if (f.conforming) return { key: "ok", icon: "✓", label: "Conforme" };
+  return { key: "bad", icon: "✕", label: "Não conforme" };
+}
 
 function openCategory(key) {
   // So abre se houver campos oficiais mapeados para a categoria.
@@ -136,26 +162,34 @@ function openCategory(key) {
 const catChartRef = ref(null);
 const exportingChart = ref(false);
 
-// --- Exportacao do formulario completo em PDF (endpoint do back-end) -----
+// --- Relatorio do produtor em PDF (gerado no back-end) ---------------------
+// O usuario escolhe as secoes; sem "identificacao" o PDF (e o nome do arquivo)
+// usa so o pseudonimo do produtor (LGPD).
+const reportOpen = ref(false);
+const reportSections = ref(PRODUCER_REPORT_SECTIONS.map((s) => s.key));
 const exportingForm = ref(false);
 
-async function downloadForm() {
-  if (!producer.value?._id) return;
+async function downloadReport() {
+  if (!producer.value?._id || !reportSections.value.length) return;
   exportingForm.value = true;
   try {
-    const res = await suppliersService.downloadFormPdf(producer.value._id);
+    const res = await suppliersService.downloadFormPdf(producer.value._id, reportSections.value);
     const blob = new Blob([res.data], { type: "application/pdf" });
+    const label = reportSections.value.includes("identificacao")
+      ? producer.value.producerName || producer.value.producerId
+      : producer.value.producerId;
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `formulario-${producer.value.producerName || "produtor"}.pdf`;
+    a.download = safeFileName(`relatorio-${label || "produtor"}`);
     document.body.appendChild(a);
     a.click();
     a.remove();
     URL.revokeObjectURL(url);
-    toast.success("Formulário exportado em PDF.");
+    toast.success("Relatório exportado em PDF.");
+    reportOpen.value = false;
   } catch {
-    toast.error("Não foi possível exportar o formulário.");
+    toast.error("Não foi possível exportar o relatório.");
   } finally {
     exportingForm.value = false;
   }
@@ -202,23 +236,23 @@ async function downloadCategoryChart() {
             <p class="muted">Calculado em {{ formatDateTime(producer.calculatedAt) }}</p>
 
             <div class="hero__actions">
-              <BaseButton variant="subtle" :loading="exportingForm" @click="downloadForm">
-                Exportar formulário (PDF)
+              <BaseButton variant="subtle" :loading="exportingForm" @click="reportOpen = true">
+                Exportar relatório (PDF)
               </BaseButton>
             </div>
 
             <div class="hero__metrics">
               <div class="metric" :class="{ 'metric--bad': cppHigh }">
                 <span class="metric__label">CPP (Contagem Padrão em Placas)</span>
-                <strong class="mono">{{ metrics.cpp != null ? formatNumber(metrics.cpp) : "—" }}</strong>
-                <small v-if="cppHigh" class="metric__warn">Acima do limite de {{ formatNumber(CPP_LIMIT) }}</small>
-                <small v-else class="muted">Limite PAE: {{ formatNumber(CPP_LIMIT) }}</small>
+                <strong class="mono">{{ formatCpp(metrics.cpp, cppUnit) }}</strong>
+                <small v-if="cppHigh" class="metric__warn">Acima do limite de {{ formatCpp(cppLimit, cppUnit) }}</small>
+                <small v-else-if="cppLimit != null" class="muted">Limite PAE: {{ formatCpp(cppLimit, cppUnit) }}</small>
               </div>
               <div class="metric" :class="{ 'metric--bad': metrics.hasResidue }">
-                <span class="metric__label">Presença de resíduos</span>
-                <strong>{{ metrics.hasResidue ? "Detectada" : "Não detectada" }}</strong>
+                <span class="metric__label">Problemas com resíduos de medicamentos</span>
+                <strong>{{ metrics.residueAnswer || (metrics.hasResidue ? "Detectado" : "Sem registro") }}</strong>
                 <small :class="metrics.hasResidue ? 'metric__warn' : 'muted'">
-                  {{ metrics.hasResidue ? "Dispara PAE Grupo 2" : "Conforme" }}
+                  {{ metrics.hasResidue ? "Problema recente — dispara PAE Grupo 2" : "Não dispara PAE" }}
                 </small>
               </div>
               <div class="metric">
@@ -240,6 +274,30 @@ async function downloadCategoryChart() {
         </div>
       </BaseCard>
 
+      <!-- Formulario sem nenhuma resposta do checklist -->
+      <BaseCard v-if="metrics.incompleteForm" title="Formulário sem respostas do checklist">
+        <p class="muted">
+          Nenhuma pergunta do checklist BPA foi respondida neste formulário. A pontuação 0 e o grupo
+          {{ producer.group }} não refletem a situação real do produtor — confira o envio no Coletum.
+        </p>
+      </BaseCard>
+
+      <!-- Itens imprescindiveis nao conformes -->
+      <BaseCard
+        v-if="actions.failedImprescindiveis?.length"
+        title="Itens imprescindíveis não conformes"
+        :subtitle="actions.cappedByImprescindivel
+          ? `A pontuação levaria ao ${actions.groupByScore}, mas o produtor fica no ${producer.group} até regularizar estes itens`
+          : 'Itens obrigatórios do Manual MAPA — entram no PBPA independentemente da pontuação'"
+      >
+        <ul class="reasons">
+          <li v-for="(item, i) in actions.failedImprescindiveis" :key="i">
+            <span v-if="CATEGORY_NUMBER[item.categoryKey]" class="mono muted">{{ CATEGORY_NUMBER[item.categoryKey].roman }}.</span>
+            {{ item.label }}
+          </li>
+        </ul>
+      </BaseCard>
+
       <!-- Alertas PAE -->
       <BaseCard v-if="actions.inPAE" title="Plano de Ação Emergencial (PAE)" subtitle="Não conformidades críticas detectadas">
         <template #actions>
@@ -258,7 +316,7 @@ async function downloadCategoryChart() {
 
       <!-- Categorias -->
       <div class="grid grid-2">
-        <BaseCard title="Conformidade por categoria" subtitle="rawScore (%) de cada categoria BPA">
+        <BaseCard title="Conformidade por categoria" subtitle="Conformidade (%) de cada categoria BPA — N/A quando nenhum item se aplica">
           <template #actions>
             <BaseButton variant="ghost" :loading="exportingChart" @click="downloadCategoryChart">
               Baixar PDF
@@ -298,9 +356,14 @@ async function downloadCategoryChart() {
                     <strong class="cat-name">{{ c.label }}</strong>
                     <span class="cat-chevron" aria-hidden="true">›</span>
                   </td>
-                  <td class="mono">{{ formatPercent(c.rawScore) }}</td>
-                  <td class="mono"><strong>{{ formatScore(c.weightedScore) }}</strong> / {{ c.weight }}</td>
-                  <td class="mono muted">{{ c.questionCount }}</td>
+                  <td class="mono">{{ c.rawScore === null ? "N/A" : formatPercent(c.rawScore) }}</td>
+                  <td class="mono"><strong>{{ formatScore(c.weightedScore) }}</strong> / {{ formatScore(c.weight) }}</td>
+                  <td
+                    class="mono muted"
+                    :title="c.notApplicableCount ? `${c.notApplicableCount} item(ns) não se aplica(m)` : ''"
+                  >
+                    {{ c.applicableCount }}<span v-if="c.notApplicableCount"> (+{{ c.notApplicableCount }} N/A)</span>
+                  </td>
                 </tr>
               </tbody>
               <tfoot>
@@ -348,7 +411,11 @@ async function downloadCategoryChart() {
           <div v-for="d in diagnostics" :key="d.key" class="diag__item">
             <div class="diag__head">
               <strong><span v-if="d.roman" class="diag__num mono">{{ d.roman }}.</span> {{ d.label }}</strong>
+              <span v-if="d.conformity === null" class="pill" style="background: rgba(148,163,184,0.14); color:#64748b">
+                Não se aplica
+              </span>
               <span
+                v-else
                 class="pill"
                 :style="{
                   background: d.conformity >= 0.8 ? 'rgba(22,163,74,0.12)' : d.conformity >= 0.5 ? 'rgba(245,158,11,0.14)' : 'rgba(239,68,68,0.12)',
@@ -362,6 +429,7 @@ async function downloadCategoryChart() {
               <small class="muted">Pendências:</small>
               <span v-for="(f, i) in d.failedFieldLabels" :key="i" class="chip">{{ f }}</span>
             </div>
+            <small v-else-if="d.conformity === null" class="muted">Nenhum item desta categoria se aplica ao produtor.</small>
             <small v-else class="muted">Todos os itens verificados estão conformes.</small>
           </div>
         </div>
@@ -374,21 +442,23 @@ async function downloadCategoryChart() {
           ? `${CATEGORY_NUMBER[selectedDiagnostic.key]?.roman ? CATEGORY_NUMBER[selectedDiagnostic.key].roman + '. ' : ''}${selectedDiagnostic.label}`
           : 'Campos da categoria'"
         :subtitle="selectedDiagnostic
-          ? `${selectedConformingCount} de ${selectedFields.length} item(ns) conforme(s) · ${formatPercent(selectedDiagnostic.conformity)} de conformidade`
+          ? selectedDiagnostic.conformity === null
+            ? 'Nenhum item desta categoria se aplica ao produtor'
+            : `${selectedConformingCount} de ${selectedApplicableCount} item(ns) aplicável(is) conforme(s) · ${formatPercent(selectedDiagnostic.conformity)} de conformidade`
           : ''"
       >
         <template v-if="selectedFields.length">
           <ul class="fields">
-            <li v-for="(f, i) in selectedFields" :key="i" class="fields__item" :class="{ 'fields__item--ok': f.conforming }">
-              <span class="fields__icon" :class="f.conforming ? 'fields__icon--ok' : 'fields__icon--bad'" aria-hidden="true">
-                {{ f.conforming ? "✓" : "✕" }}
+            <li v-for="(f, i) in selectedFields" :key="i" class="fields__item" :class="`fields__item--${fieldStatus(f).key}`">
+              <span class="fields__icon" :class="`fields__icon--${fieldStatus(f).key}`" aria-hidden="true">
+                {{ fieldStatus(f).icon }}
               </span>
               <div class="fields__text">
                 <span class="fields__label">{{ f.label }}</span>
                 <span class="fields__tags">
                   <span v-if="!f.found" class="tag tag--missing">Não encontrado no Coletum</span>
-                  <span class="tag" :class="f.conforming ? 'tag--ok' : 'tag--bad'">
-                    {{ f.conforming ? "Conforme" : "Não conforme" }}
+                  <span class="tag" :class="`tag--${fieldStatus(f).key}`">
+                    {{ fieldStatus(f).label }}
                   </span>
                 </span>
               </div>
@@ -396,7 +466,8 @@ async function downloadCategoryChart() {
           </ul>
           <p class="fields__note muted">
             Os itens acima são os campos oficiais (checklist MAPA) avaliados nesta categoria. A conformidade da
-            categoria é a proporção de itens conformes.
+            categoria é a proporção de itens conformes entre os que se aplicam — itens sem resposta ou marcados
+            como "não se aplica" não entram na conta.
           </p>
         </template>
         <EmptyState
@@ -405,6 +476,30 @@ async function downloadCategoryChart() {
           message="Este produtor foi calculado antes da atualização. Recalcule as pontuações (admin) para ver os campos por categoria."
         />
       </BaseModal>
+
+      <!-- Relatorio em PDF: o usuario escolhe as secoes -->
+      <ExportDialog
+        v-model="reportOpen"
+        v-model:selected="reportSections"
+        title="Exportar relatório do produtor"
+        :subtitle="reportSections.includes('identificacao')
+          ? `Escolha o que deve entrar no PDF de ${producer.producerName || 'produtor sem nome'}.`
+          : `Escolha o que deve entrar no PDF. Relatório anônimo: ${producer.producerId || 'produtor sem ID'}.`"
+        :options="PRODUCER_REPORT_SECTIONS"
+        :loading="exportingForm"
+        confirm-label="Exportar relatório"
+        @confirm="downloadReport"
+      >
+        <template #notice>
+          <p class="report-notice" :class="{ 'report-notice--anon': !reportSections.includes('identificacao') }">
+            {{
+              reportSections.includes("identificacao")
+                ? "O relatório terá dados pessoais do produtor (CPF e RG sempre mascarados): compartilhe só com quem precisa (LGPD)."
+                : "Sem os dados de identificação, o relatório usa só o pseudônimo do produtor — o nome não aparece nem no nome do arquivo."
+            }}
+          </p>
+        </template>
+      </ExportDialog>
     </template>
   </div>
 </template>
@@ -585,6 +680,9 @@ async function downloadCategoryChart() {
 .fields__item--ok {
   background: rgba(22, 163, 74, 0.06);
 }
+.fields__item--na {
+  background: rgba(148, 163, 184, 0.08);
+}
 .fields__icon {
   flex-shrink: 0;
   width: 22px;
@@ -602,6 +700,9 @@ async function downloadCategoryChart() {
 }
 .fields__icon--bad {
   background: #ef4444;
+}
+.fields__icon--na {
+  background: #94a3b8;
 }
 .fields__text {
   display: flex;
@@ -631,6 +732,10 @@ async function downloadCategoryChart() {
 .tag--bad {
   background: rgba(239, 68, 68, 0.12);
   color: #ef4444;
+}
+.tag--na {
+  background: rgba(148, 163, 184, 0.18);
+  color: #64748b;
 }
 .tag--missing {
   background: rgba(148, 163, 184, 0.18);
@@ -679,5 +784,22 @@ async function downloadCategoryChart() {
   padding: 3px 9px;
   font-size: 0.76rem;
   font-weight: 500;
+}
+
+/* Aviso do dialogo de exportacao */
+.report-notice {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid #fde68a;
+  border-radius: 10px;
+  background: #fffbeb;
+  color: #92400e;
+  font-size: 0.8rem;
+  line-height: 1.4;
+}
+.report-notice--anon {
+  border-color: var(--c-border);
+  background: var(--c-surface-2);
+  color: var(--c-text-soft);
 }
 </style>

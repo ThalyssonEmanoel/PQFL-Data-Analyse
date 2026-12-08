@@ -95,10 +95,16 @@ const SuppliersPath = {
   "/suppliers/{id}/pdf": {
     get: {
       tags: [tag],
-      summary: "Exportar o formulário de um produtor em PDF",
+      summary: "Exportar o relatório de um produtor em PDF",
       description:
         "**Permissão:** admin ou member (apenas leitura do banco). " +
-        "Gera um PDF com as respostas do formulário (collection `suppliers`) e, quando disponível, o resumo da pontuação por categoria (collection `suppliers-calculated`). Retorna `application/pdf` como anexo.",
+        "Gera o relatório de avaliação BPA de um formulário: capa com grupo e pontuação, identificação, " +
+        "resumo (pontuação, grupo, situação, CPP, resíduos, checklist), PAE, itens imprescindíveis, " +
+        "pontuação por categoria, PBPA, checklist item a item, histórico por período e demais respostas " +
+        "agrupadas por tema. Retorna `application/pdf` como anexo.\n\n" +
+        "Use `secoes` para escolher o conteúdo. Sem `identificacao`, o relatório não traz nome, documentos, " +
+        "contato, endereço nem localização: usa só o pseudônimo do produtor (LGPD, minimização). " +
+        "CPF e RG sempre saem mascarados.",
       security: [{ bearerAuth: [] }],
       parameters: [
         {
@@ -109,16 +115,37 @@ const SuppliersPath = {
           schema: { type: "string", format: "uuid" },
           example: "69f8cafe-e1d7-191c-6089-6ade00000000",
         },
+        {
+          name: "secoes",
+          in: "query",
+          required: false,
+          description:
+            "Seções do relatório, separadas por vírgula. Sem o parâmetro saem todas. " +
+            "Valores: `resumo`, `pae`, `imprescindiveis`, `categorias`, `pbpa`, `checklist`, `historico`, `respostas`, `identificacao`.",
+          schema: { type: "string" },
+          example: "resumo,pae,categorias,pbpa,checklist",
+        },
+        {
+          name: "fuso_horario",
+          in: "query",
+          required: false,
+          description:
+            "Fuso horário IANA das datas do relatório (o front-end envia o do navegador). " +
+            "Ausente ou inválido: usa `REPORT_TIMEZONE` do servidor ou `America/Porto_Velho`.",
+          schema: { type: "string" },
+          example: "America/Porto_Velho",
+        },
       ],
       responses: {
         200: {
-          description: "Arquivo PDF do formulário.",
+          description: "Arquivo PDF do relatório.",
           content: {
             "application/pdf": {
               schema: { type: "string", format: "binary" },
             },
           },
         },
+        400: { description: "Parâmetro `secoes` sem nenhuma seção válida." },
         401: { description: "Não autenticado." },
         404: { description: "Formulário não encontrado." },
         500: { description: "Erro interno." },

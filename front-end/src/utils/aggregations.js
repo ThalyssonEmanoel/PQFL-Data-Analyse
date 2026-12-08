@@ -66,6 +66,7 @@ export function extractPaeList(items = []) {
     .filter((it) => it.actions?.inPAE)
     .map((it) => ({
       id: it._id,
+      producerId: it.producerId || null, // pseudonimo (exportacao sem nomes)
       name: it.producerName || it.producerId || "Produtor sem nome",
       group: it.group,
       totalScore: it.totalScore,
